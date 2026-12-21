@@ -1391,3 +1391,327 @@ form > .primary {
     padding: 9px;
   }
 }
+
+/* Statement import dialog */
+dialog[open]:has(.uploadCsv) {
+  width: min(860px, 95vw);
+  max-width: 95vw;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  --gutter: clamp(16px, 3vw, 30px);
+}
+dialog:has(.uploadCsv) > header {
+  padding: 20px var(--gutter) 14px;
+  margin: 0;
+  flex: none;
+}
+.uploadCsv {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+}
+.csvSteps,
+.uploadCsv footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  margin: 0;
+  padding: 14px var(--gutter);
+  list-style: none;
+}
+.csvSteps {
+  padding-top: 0;
+  border-bottom: 1px solid var(--line);
+}
+.csvSteps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.csvSteps li:not(:last-child) {
+  flex: 1;
+}
+.csvSteps li:not(:last-child)::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--line);
+}
+.csvSteps span {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--bg);
+  font-size: 13px;
+}
+.csvSteps svg {
+  width: 16px;
+}
+.csvSteps [aria-current],
+.csvSteps .done span {
+  color: var(--blue);
+}
+.csvSteps [aria-current] span {
+  background: var(--primary);
+  color: white;
+}
+.csvSteps .done span {
+  background: var(--soft);
+}
+.csvBody {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 22px var(--gutter);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.csvBody h3 {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  margin: 0;
+  outline: none;
+}
+.statements .csvBody p {
+  margin: 0;
+  max-width: none;
+  text-align: left;
+}
+.csvBody h3 + p {
+  margin-top: -10px;
+}
+.csvPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: end;
+}
+.csvDrop {
+  position: relative;
+  cursor: pointer;
+  place-items: center;
+  background: var(--bg);
+  border: 1.5px dashed color-mix(in srgb, var(--blue) 50%, var(--line));
+  padding: 30px 16px;
+  border-radius: 15px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.csvDrop:hover,
+.csvDrop:focus-within,
+.csvDrop[data-drag="true"] {
+  background: var(--soft);
+  border-color: var(--blue);
+}
+.csvDrop svg {
+  width: 35px;
+  height: 35px;
+  color: var(--blue);
+}
+.csvDrop b {
+  font-size: 16px;
+  max-width: 100%;
+  min-width: 0;
+}
+.csvDrop input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+}
+.csvDrop .secondary {
+  margin-top: 7px;
+  border-radius: 9px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+.csvPrivacy,
+.csvSummary,
+.csvOptions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.csvSummary {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.csvSummary button {
+  flex: none;
+}
+.csvOptions {
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.csvOptions details[open] {
+  width: 100%;
+}
+.csvOptions summary {
+  cursor: pointer;
+  color: var(--blue);
+  font-weight: 600;
+}
+.csvOptions .csvPair {
+  margin-top: 10px;
+}
+.csvNote {
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--blue);
+}
+.csvMap,
+.csvTable {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.mapLine,
+.csvRow {
+  display: grid;
+  align-items: center;
+  gap: 16px;
+  grid-template-columns: 1fr 2fr 1.6fr;
+  padding: 9px 15px;
+  overflow-wrap: anywhere;
+}
+.mapLine + .mapLine,
+.csvRow + .csvRow {
+  border-top: 1px solid var(--line);
+}
+.mapLine span,
+.csvRow span:last-child {
+  color: var(--muted);
+  font-size: 13px;
+}
+.mapHead,
+.csvHead {
+  background: var(--bg);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.csvRow {
+  grid-template-columns: 105px minmax(0, 1fr) 135px 115px;
+  font-variant-numeric: tabular-nums;
+}
+.csvRow span:nth-child(3) {
+  text-align: right;
+}
+.csvRow small {
+  display: block;
+  font-size: 12px;
+}
+.csvNumbers {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 14px 0;
+}
+.csvNumbers div {
+  display: grid;
+  align-content: start;
+  padding: 0 15px;
+}
+.csvNumbers div + div {
+  border-left: 1px solid var(--line);
+}
+.csvNumbers b {
+  font-size: 22px;
+}
+.csvNumbers div:first-child b {
+  color: var(--blue);
+}
+.uploadCsv footer {
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+}
+.uploadCsv footer .primary {
+  min-height: 43px;
+}
+@media (max-width: 650px) {
+  dialog[open]:has(.uploadCsv) {
+    max-height: 96dvh;
+  }
+  dialog:has(.uploadCsv) > header {
+    padding-block: 12px;
+  }
+  .csvBody {
+    padding-block: 15px;
+    gap: 13px;
+  }
+  .csvSteps,
+  .csvSteps li {
+    gap: 4px;
+    font-size: 12px;
+  }
+  .csvSteps span {
+    width: 21px;
+    height: 21px;
+    font-size: 11px;
+  }
+  .csvPair {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .csvDrop {
+    padding: 21px 10px;
+  }
+  .mapHead,
+  .csvHead {
+    display: none;
+  }
+  .mapLine:not(.mapHead) {
+    grid-template-columns: 82px minmax(0, 1fr);
+    padding: 9px;
+    gap: 4px 8px;
+  }
+  .mapLine span {
+    grid-column: 2;
+  }
+  .csvNumbers {
+    grid-template-columns: repeat(2, 1fr);
+    row-gap: 12px;
+  }
+  .csvNumbers div:nth-child(3) {
+    border: 0;
+  }
+  .csvRow:not(.csvHead) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px;
+    padding: 10px;
+  }
+  .csvRow b {
+    grid-area: 1/1;
+  }
+  .csvRow span:nth-child(3) {
+    grid-area: 1/2;
+  }
+  .csvRow span:first-child {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .csvRow span:last-child {
+    text-align: right;
+  }
+  .uploadCsv footer {
+    padding-block: 10px;
+  }
+  .uploadCsv footer .primary {
+    padding: 10px;
+    font-size: 13px;
+  }
+}

@@ -1,5 +1,11 @@
-import { useState, useMemo } from "react";
-import { FileSpreadsheet } from "lucide-react";
+import { useMemo, useRef, useState, useEffect } from "react";
+import {
+  ArrowRight,
+  Check,
+  FileSpreadsheet,
+  LockKeyhole,
+  UploadCloud,
+} from "lucide-react";
 import { money } from "@/lib/ledger";
 import {
   guess,
@@ -14,6 +20,8 @@ import {
 import { Modal } from "./forms";
 
 export type Commit = (change: Change) => Promise<boolean>;
+const steps = ["Statement", "Columns", "Preview"];
+const pageSize = 8;
 
 export function Upload({
   box,
@@ -35,7 +43,26 @@ export function Upload({
   const [raw, setRaw] = useState("");
   const [problem, setProblem] = useState("");
   const [map, setMap] = useState<Mapping>(saved?.mapping || guess(""));
-  const set = (patch: Partial<Mapping>) => setMap({ ...map, ...patch });
+  const [step, setStep] = useState(0);
+  const [page, setPage] = useState(0);
+  const [drag, setDrag] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [skip, setSkip] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const [edited, setEdited] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const reader = useRef(0);
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.parentElement?.scrollTo(0, 0);
+  }, [step]);
+  const set = (patch: Partial<Mapping>) => {
+    setMap({ ...map, ...patch });
+    setEdited(true);
+    setConfirmed(false);
+    setSkip(false);
+    setPage(0);
+  };
   const result = useMemo(() => {
     try {
       return mapped(raw, map);
@@ -54,251 +81,496 @@ export function Upload({
     () => unseen(lines, box.rows, account),
     [lines, box.rows, account],
   );
+  const signature = map.header ? labels.map(privateLabel) : [];
+  const different =
+    !!saved &&
+    JSON.stringify(signature) !== JSON.stringify(saved.mapping.labels);
+  const ready = !!lines.length && !issue;
+  const fast =
+    saved &&
+    saved.mapping.header &&
+    !different &&
+    !edited &&
+    ready &&
+    !invalid.length;
   const exclusions = fresh.filter(
     (l) => ruleFor(l, box.rules)?.action === "exclude",
   ).length;
-  const signature = map.header ? labels.map(privateLabel) : [];
-  const different =
-    saved && JSON.stringify(signature) !== JSON.stringify(saved.mapping.labels);
+  const duplicates = lines.length - fresh.length;
+  const freshSet = new Set(fresh);
+  const preview = lines.slice(page * pageSize, (page + 1) * pageSize);
+  const accountIssue =
+    name.trim() &&
+    (privateLabel(name.trim()) !== name.trim() || /\d{8,}/.test(name))
+      ? "Use a nickname without account numbers."
+      : box.accounts.some(
+            (a) =>
+              a.id !== account &&
+              a.name.toLowerCase() === name.trim().toLowerCase(),
+          )
+        ? "That name is already saved. Select it under Account."
+        : "";
+  function resetMapping(text: string, existing?: Mapping) {
+    let next = existing;
+    if (!next) {
+      try {
+        next = guess(text);
+      } catch {
+        next = guess("");
+      }
+    }
+    setMap(next);
+    setPage(0);
+    setSkip(false);
+    setConfirmed(false);
+    setEdited(false);
+  }
+  async function read(f: File) {
+    const token = ++reader.current;
+    setProblem("");
+    setRaw("");
+    setFile("");
+    setReading(true);
+    try {
+      if (f.size > 4000000) throw Error("Choose a file up to 4 MB.");
+      const text = await f.text();
+      if (token !== reader.current) return;
+      if (!text.trim() || text.includes("\0") || text.includes("\uFFFD"))
+        throw Error("Choose a non-empty CSV saved as UTF-8.");
+      setFile(f.name);
+      setRaw(text);
+      resetMapping(text, saved?.mapping);
+    } catch (e) {
+      if (token === reader.current) setProblem((e as Error).message);
+    } finally {
+      if (token === reader.current) setReading(false);
+    }
+  }
   const field = (
     key: "date" | "description" | "amount" | "credit",
     title: string,
   ) => (
-    <label>
-      {title}
+    <div className="mapLine">
+      <label htmlFor={"csv-" + key}>{title}</label>
       <select
-        value={map[key]}
+        id={"csv-" + key}
+        value={labels[map[key]] ? map[key] : -1}
         onChange={(e) => set({ [key]: Number(e.target.value) })}
       >
-        <option value={-1}>Choose column</option>
+        <option value={-1}>Select column</option>
         {labels.map((label, i) => (
           <option key={i} value={i}>
-            {i + 1} · {label || "Unnamed"}{" "}
-            {result.sample[i]
-              ? " — " + privateLabel(result.sample[i]).slice(0, 36)
+            {i + 1} · {label}
+            {!map.header && result.sample[i]
+              ? " — " + privateLabel(result.sample[i]).slice(0, 35)
               : ""}
           </option>
         ))}
       </select>
-    </label>
+      <span>
+        {result.sample[map[key]]
+          ? privateLabel(result.sample[map[key]]).slice(0, 70)
+          : "—"}
+      </span>
+    </div>
   );
+  const blocker =
+    issue ||
+    (!lines.length
+      ? "No usable transactions found. Check the date format, amounts and file settings."
+      : "");
+  const disabled =
+    busy ||
+    reading ||
+    (step === 0
+      ? !raw || !name.trim() || !!accountIssue
+      : !ready ||
+        (step === 1 && different && !confirmed) ||
+        (step === 2 && !!invalid.length && !skip));
+  const next = step === 0 && !fast ? 1 : 2;
   return (
     <Modal title="Import statement" close={close}>
       <form
         className="uploadCsv"
         onSubmit={async (e) => {
           e.preventDefault();
+          if (disabled) return;
+          if (step < 2) {
+            setStep(next);
+            return;
+          }
           if (
-            !issue &&
-            lines.length &&
-            (await commit({
+            await commit({
               account: {
                 id: account,
                 name: name.trim(),
                 mapping: { ...map, labels: signature },
               },
               lines,
-            }))
+            })
           )
             close();
         }}
       >
-        <label>
-          Statement account
-          <select
-            value={account}
-            onChange={(e) => {
-              const a = box.accounts.find((a) => a.id === e.target.value);
-              setAccount(e.target.value);
-              setName(a?.name || "");
-              setMap(a?.mapping || guess(""));
-              setRaw("");
-              setFile("");
-              setProblem("");
-            }}
-          >
-            <option value="">New account</option>
-            {box.accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Account nickname
-          <input
-            required
-            placeholder="Everyday Visa"
-            value={name}
-            maxLength={60}
-            onChange={(e) => setName(e.target.value)}
-          />
-        </label>
-        <label className="csvFile">
-          <FileSpreadsheet />
-          {file || "Choose a CSV file"}
-          <input
-            key={account}
-            type="file"
-            accept=".csv,.tsv,text/csv,text/tab-separated-values"
-            onChange={async (e) => {
-              const f = e.target.files?.[0];
-              if (!f) return;
-              setRaw("");
-              setFile(f.name);
-              setProblem("");
-              try {
-                if (f.size > 4000000) throw Error("Use a CSV under 4 MB.");
-                const text = await f.text();
-                if (!text.trim() || text.includes("\0"))
-                  throw Error("Choose a non-empty UTF-8 CSV file.");
-                setMap(saved?.mapping || guess(text));
-                setRaw(text);
-              } catch (err) {
-                setProblem((err as Error).message);
-              }
-            }}
-          />
-        </label>
-        <small>
-          CAD only · The file stays on this device. Mapped transactions and
-          settings are saved privately under your profile. Use a nickname
-          without account numbers.
-        </small>
-        {problem && <p className="error">{problem}</p>}
-        {raw && (
-          <>
-            {saved && (
-              <b>
-                {different
-                  ? "Headers changed. Check each column below."
-                  : "Saved mapping applied"}
-              </b>
-            )}
-            <div className="pair">
-              <label>
-                Separator
-                <select
-                  value={map.delimiter}
-                  onChange={(e) => set({ delimiter: e.target.value })}
-                >
-                  <option value=",">Comma</option>
-                  <option value=";">Semicolon</option>
-                  <option value={"\t"}>Tab</option>
-                </select>
-              </label>
-              <label>
-                Decimal
-                <select
-                  value={map.decimal}
-                  onChange={(e) =>
-                    set({ decimal: e.target.value as Mapping["decimal"] })
-                  }
-                >
-                  <option value=".">1,234.56</option>
-                  <option value=",">1.234,56</option>
-                </select>
-              </label>
-            </div>
-            <label className="checkLine">
-              <input
-                type="checkbox"
-                checked={map.header}
-                onChange={(e) => set({ header: e.target.checked })}
-              />
-              First row is a header
-            </label>
-            <div className="pair">
-              {field("date", "Date")}
-              <label>
-                Date order
-                <select
-                  value={map.format}
-                  onChange={(e) =>
-                    set({ format: e.target.value as Mapping["format"] })
-                  }
-                >
-                  <option value="ymd">YYYY-MM-DD</option>
-                  <option value="mdy">MM/DD/YYYY</option>
-                  <option value="dmy">DD/MM/YYYY</option>
-                </select>
-              </label>
-            </div>
-            {field("description", "Merchant or description")}
-            <label>
-              How are purchases shown?
-              <select
-                value={map.mode}
-                onChange={(e) =>
-                  set({ mode: e.target.value as Mapping["mode"] })
-                }
-              >
-                <option value="negative">Negative amounts (−25.00)</option>
-                <option value="positive">Positive amounts (+25.00)</option>
-                <option value="columns">Separate debit and credit</option>
-              </select>
-            </label>
-            <div className={map.mode === "columns" ? "pair" : ""}>
-              {field("amount", map.mode === "columns" ? "Debit" : "Amount")}
-              {map.mode === "columns" && field("credit", "Credit")}
-            </div>
-            {issue ? (
-              <p className="error">{issue}</p>
-            ) : (
-              <>
-                <div className="csvPreview">
-                  <b>Preview · {lines.length} valid</b>
-                  <small>
-                    {lines.filter((l) => l.cents > 0).length} purchases ·{" "}
-                    {lines.filter((l) => l.cents < 0).length} credits. Check the
-                    signs before importing.
-                  </small>
-                  {lines.slice(0, 4).map((l, i) => (
-                    <div className="line" key={i}>
-                      <span>
-                        {l.merchant}
-                        <small>{l.date}</small>
-                      </span>
-                      <b>
-                        {l.cents > 0 ? "Purchase" : "Credit"}{" "}
-                        {money(Math.abs(l.cents))}
-                      </b>
-                    </div>
-                  ))}
-                  <small>
-                    {lines.length - fresh.length} already imported ·{" "}
-                    {exclusions} excluded by rules
-                  </small>
-                </div>
-                {!!invalid.length && (
-                  <label className="checkLine">
-                    <input required type="checkbox" key={invalid.join(",")} />
-                    Skip {invalid.length} invalid or zero rows (rows{" "}
-                    {invalid.slice(0, 6).join(", ")}
-                    {invalid.length > 6 ? "…" : ""}). Check date and amount
-                    settings first.
-                  </label>
-                )}
-                {different && (
-                  <label className="checkLine">
-                    <input type="checkbox" required />I checked the new mapping.
-                  </label>
-                )}
-              </>
-            )}
-            <button
-              className="primary"
-              disabled={busy || !!issue || !lines.length || !name.trim()}
+        <ol className="csvSteps" aria-label="Import progress">
+          {steps.map((label, i) => (
+            <li
+              key={label}
+              aria-current={step === i ? "step" : undefined}
+              className={step > i ? "done" : ""}
             >
-              {busy
-                ? "Saving…"
+              <span>{step > i ? <Check /> : i + 1}</span>
+              {label}
+            </li>
+          ))}
+        </ol>
+        <div className="csvBody" key={step}>
+          <h3 ref={heading} tabIndex={-1}>
+            {
+              [
+                "Choose your account and file",
+                "Match your statement columns",
+                "Check your transactions",
+              ][step]
+            }
+          </h3>
+          {step === 0 && (
+            <>
+              <p>
+                Use the same account each time so Hearth can reuse your settings
+                and spot duplicates.
+              </p>
+              <div className={box.accounts.length ? "csvPair" : "stack"}>
+                {!!box.accounts.length && (
+                  <label>
+                    Account
+                    <select
+                      disabled={reading}
+                      value={account}
+                      onChange={(e) => {
+                        const a = box.accounts.find(
+                          (a) => a.id === e.target.value,
+                        );
+                        setAccount(e.target.value);
+                        setName(a?.name || "");
+                        resetMapping(raw, a?.mapping);
+                      }}
+                    >
+                      <option value="">New account</option>
+                      {box.accounts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label>
+                  Account nickname
+                  <input
+                    required
+                    placeholder="Everyday Visa"
+                    maxLength={60}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </label>
+              </div>
+              {accountIssue && (
+                <small className="error" role="alert">
+                  {accountIssue}
+                </small>
+              )}
+              <label
+                className="csvDrop"
+                data-drag={drag}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDrag(true);
+                }}
+                onDragLeave={() => setDrag(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDrag(false);
+                  if (e.dataTransfer.files[0])
+                    void read(e.dataTransfer.files[0]);
+                }}
+              >
+                {file ? <FileSpreadsheet /> : <UploadCloud />}
+                <b>
+                  {reading
+                    ? "Reading statement…"
+                    : file || "Drop your statement here"}
+                </b>
+                <small>
+                  CSV or TSV · CAD · Up to 4 MB and 3,000 transactions
+                </small>
+                <span className="secondary">
+                  {file ? "Change file" : "Choose file"}
+                </span>
+                <input
+                  aria-label="Statement file"
+                  type="file"
+                  accept=".csv,.tsv,text/csv,text/tab-separated-values"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (f) void read(f);
+                  }}
+                />
+              </label>
+              {problem && (
+                <p role="alert" className="error">
+                  {problem}
+                </p>
+              )}
+              {fast && (
+                <p className="csvNote">
+                  Saved columns match this file. You can change them in the
+                  preview.
+                </p>
+              )}
+              <small className="csvPrivacy">
+                <LockKeyhole />
+                The file stays on this device. Imported transactions are private
+                until you share an expense.
+              </small>
+            </>
+          )}
+          {step === 1 && (
+            <>
+              <p>
+                Choose the column for each field. The example shows the first
+                transaction in your file.
+              </p>
+              <div className="csvOptions">
+                <label className="checkLine">
+                  <input
+                    type="checkbox"
+                    checked={map.header}
+                    onChange={(e) => set({ header: e.target.checked })}
+                  />
+                  First row has column names
+                </label>
+                <details open={labels.length < 3 || undefined}>
+                  <summary>File settings</summary>
+                  <div className="csvPair">
+                    <label>
+                      Column separator
+                      <select
+                        value={map.delimiter}
+                        onChange={(e) => set({ delimiter: e.target.value })}
+                      >
+                        <option value=",">Comma</option>
+                        <option value=";">Semicolon</option>
+                        <option value={"\t"}>Tab</option>
+                      </select>
+                    </label>
+                    <label>
+                      Number format
+                      <select
+                        value={map.decimal}
+                        onChange={(e) =>
+                          set({ decimal: e.target.value as Mapping["decimal"] })
+                        }
+                      >
+                        <option value=".">1,234.56</option>
+                        <option value=",">1.234,56</option>
+                      </select>
+                    </label>
+                  </div>
+                </details>
+              </div>
+              <div className="csvPair">
+                <label>
+                  Date format
+                  <select
+                    value={map.format}
+                    onChange={(e) =>
+                      set({ format: e.target.value as Mapping["format"] })
+                    }
+                  >
+                    <option value="ymd">2026-03-25 · Year first</option>
+                    <option value="mdy">03/25/2026 · Month first</option>
+                    <option value="dmy">25/03/2026 · Day first</option>
+                  </select>
+                </label>
+                <label>
+                  How does your bank show purchases?
+                  <select
+                    value={map.mode}
+                    onChange={(e) =>
+                      set({ mode: e.target.value as Mapping["mode"] })
+                    }
+                  >
+                    <option value="negative">−25.00 · Negative amounts</option>
+                    <option value="positive">+25.00 · Positive amounts</option>
+                    <option value="columns">
+                      Separate debit and credit columns
+                    </option>
+                  </select>
+                </label>
+              </div>
+              <div className="csvMap">
+                <div className="mapLine mapHead">
+                  <span>Hearth field</span>
+                  <span>File column</span>
+                  <span>Example</span>
+                </div>
+                {field("date", "Date")}
+                {field("description", "Merchant")}
+                {field("amount", map.mode === "columns" ? "Debit" : "Amount")}
+                {map.mode === "columns" && field("credit", "Credit")}
+              </div>
+              {blocker ? (
+                <p role="alert" className="error">
+                  {blocker}
+                </p>
+              ) : (
+                <small>
+                  {lines.length} valid transactions · {invalid.length} unusable
+                  rows
+                </small>
+              )}
+              {different && (
+                <label className="checkLine">
+                  <input
+                    type="checkbox"
+                    checked={confirmed}
+                    onChange={(e) => setConfirmed(e.target.checked)}
+                  />
+                  The file headers changed. I checked the column choices.
+                </label>
+              )}
+            </>
+          )}
+          {step === 2 && (
+            <>
+              <div className="csvSummary">
+                <span>
+                  {name} · {file}
+                </span>
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() => setStep(1)}
+                >
+                  Edit columns
+                </button>
+              </div>
+              <div className="csvNumbers">
+                {[
+                  [fresh.length - exclusions, "To review"],
+                  [duplicates, "Duplicates skipped"],
+                  [exclusions, "Excluded by rules"],
+                  [invalid.length, "Invalid rows"],
+                ].map(([n, label]) => (
+                  <div key={label}>
+                    <b>{n}</b>
+                    <small>{label}</small>
+                  </div>
+                ))}
+              </div>
+              <p>
+                Check that purchases and credits look right. Importing won’t
+                change your household balance.
+              </p>
+              <div className="csvTable">
+                <div className="csvRow csvHead">
+                  <span>Date</span>
+                  <span>Merchant</span>
+                  <span>Amount (CAD)</span>
+                  <span>Destination</span>
+                </div>
+                {preview.map((l, i) => (
+                  <div className="csvRow" key={page * pageSize + i}>
+                    <span>{l.date}</span>
+                    <b>{l.merchant}</b>
+                    <span>
+                      {money(Math.abs(l.cents))}
+                      <small>{l.cents > 0 ? "Purchase" : "Credit"}</small>
+                    </span>
+                    <span>
+                      {!freshSet.has(l)
+                        ? "Skip duplicate"
+                        : ruleFor(l, box.rules)?.action === "exclude"
+                          ? "Excluded"
+                          : "Inbox"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              {lines.length > pageSize && (
+                <div className="csvSummary">
+                  <button
+                    type="button"
+                    className="link"
+                    disabled={!page}
+                    onClick={() => setPage(page - 1)}
+                  >
+                    Previous
+                  </button>
+                  <small>
+                    {page * pageSize + 1}–{page * pageSize + preview.length} of{" "}
+                    {lines.length}
+                  </small>
+                  <button
+                    type="button"
+                    className="link"
+                    disabled={(page + 1) * pageSize >= lines.length}
+                    onClick={() => setPage(page + 1)}
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
+              {!!invalid.length && (
+                <label className="checkLine">
+                  <input
+                    type="checkbox"
+                    checked={skip}
+                    onChange={(e) => setSkip(e.target.checked)}
+                  />
+                  Skip {invalid.length} invalid or zero-value rows (
+                  {invalid.slice(0, 8).join(", ")}
+                  {invalid.length > 8 ? "…" : ""})
+                </label>
+              )}
+              {!fresh.length && (
+                <p className="csvNote">
+                  All valid transactions are already in this account. Only your
+                  column settings will be saved.
+                </p>
+              )}
+            </>
+          )}
+        </div>
+        <footer>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              step === 0 ? close() : setStep(step === 2 && fast ? 0 : step - 1)
+            }
+          >
+            {step === 0 ? "Cancel" : "Back"}
+          </button>
+          <button type="submit" className="primary" disabled={disabled}>
+            {busy
+              ? "Saving…"
+              : step < 2
+                ? next === 1
+                  ? "Match columns"
+                  : "Preview transactions"
                 : fresh.length
-                  ? "Import " + fresh.length + " to inbox"
-                  : "Save mapping"}
-            </button>
-          </>
-        )}
+                  ? "Import " +
+                    fresh.length +
+                    " transaction" +
+                    (fresh.length === 1 ? "" : "s")
+                  : "Save settings"}
+            {step < 2 && <ArrowRight />}
+          </button>
+        </footer>
       </form>
     </Modal>
   );

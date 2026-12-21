@@ -254,6 +254,14 @@ async function run() {
     await change({ removeAccount: box.accounts[0].id });
     assert.equal(box.rows.length, 0);
     assert.equal((await ledger()).length, 1);
+    if (process.env.TEST_IMPORT_DIALOG) {
+      const token = await encode({
+        secret,
+        salt: "authjs.session-token",
+        token: { sub: "111", name: "Alex Renamed" },
+      });
+      await require("./verify-import-dialog.cjs")(base, token);
+    }
     console.log(
       "Statement privacy, overlap detection, atomic approvals, exclusions, links and refunds passed",
     );

@@ -1,0 +1,78 @@
+// Optional UI regression test for the disposable database in verify-profiles.cjs.
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright");
+module.exports = async function verifyDialog(base, token) {
+  const browser = await chromium.launch({
+    channel: process.env.TEST_BROWSER || undefined,
+  });
+  try {
+    const page = await browser.newPage({
+      viewport: { width: 1280, height: 800 },
+    });
+    page.setDefaultTimeout(7000);
+    await page
+      .context()
+      .addCookies([{ name: "authjs.session-token", value: token, url: base }]);
+    await page.goto(base);
+    const button = (name) =>
+      page.getByRole("button", { name, exact: typeof name === "string" });
+    await button("Expenses").click();
+    await button(/Import CSV & inbox/).click();
+    await button("Import CSV").click();
+    const dialog = page.getByRole("dialog");
+    async function fit() {
+      for (const [width, height] of [
+        [1280, 800],
+        [375, 667],
+        [320, 580],
+      ]) {
+        await page.setViewportSize({ width, height });
+        const rect = await dialog.boundingBox();
+        assert.ok(rect.width <= width && rect.height <= height);
+        if (width > 900) assert.ok(rect.width >= 820);
+        assert.ok(
+          await dialog
+            .locator(".csvBody")
+            .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+        );
+        const footer = await dialog.locator("footer").boundingBox();
+        assert.ok(footer.y + footer.height <= height);
+      }
+    }
+    await fit();
+    await page.getByPlaceholder("Everyday Visa").fill("Test Visa");
+    const file = {
+      name: "test.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(
+        "Date,Description,Amount\n" +
+          Array.from(
+            { length: 10 },
+            (_, i) => "2026-03-10,Sobeys #" + i + ",-8.45",
+          ).join("\n"),
+      ),
+    };
+    const upload = () => dialog.locator("input[type=file]").setInputFiles(file);
+    await upload();
+    await button("Match columns").click();
+    await fit();
+    await button("Preview transactions").click();
+    await fit();
+    await button("Next").click();
+    await dialog.getByText("Sobeys #9").waitFor();
+    await button("Import 10 transactions").click();
+    await dialog.waitFor({ state: "hidden" });
+    await button("Import CSV").click();
+    await upload();
+    await button("Preview transactions").click();
+    await button("Save settings").waitFor();
+    await button("Edit columns").click();
+    await button("Back").click();
+    await button("Cancel").click();
+    console.log(
+      "Desktop and mobile CSV import, pagination, saved settings and duplicates passed",
+    );
+  } finally {
+    await browser.close();
+  }
+};
