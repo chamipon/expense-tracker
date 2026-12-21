@@ -89,12 +89,17 @@ export async function dispatch(request: Request, path: string[]) {
     return new Response(null, { status: 404 });
   let body;
   if (request.body) {
-    if (!request.headers.get("content-type")?.startsWith("application/json"))
-      return new Response(null, { status: 415 });
-    try {
-      body = await request.json();
-    } catch {
-      return new Response(null, { status: 400 });
+    // Next can supply a stream even when a DELETE has no payload.
+    const optional = method === "DELETE" && resource === "expenses";
+    const raw = optional ? await request.text() : undefined;
+    if (raw !== "") {
+      if (!request.headers.get("content-type")?.startsWith("application/json"))
+        return new Response(null, { status: 415 });
+      try {
+        body = raw === undefined ? await request.json() : JSON.parse(raw);
+      } catch {
+        return new Response(null, { status: 400 });
+      }
     }
   }
   const params: Record<string, string> =

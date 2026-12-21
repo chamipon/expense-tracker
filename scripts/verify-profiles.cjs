@@ -69,7 +69,7 @@ async function run() {
           headers: {
             cookie: salt + "=" + token,
             origin: base,
-            "content-type": "application/json",
+            ...(body !== undefined && { "content-type": "application/json" }),
           },
           body: JSON.stringify(body),
         });
@@ -254,6 +254,8 @@ async function run() {
     await change({ removeAccount: box.accounts[0].id });
     assert.equal(box.rows.length, 0);
     assert.equal((await ledger()).length, 1);
+    const deleteUrl = "/api/expenses/" + expense._id;
+    assert.equal((await c(deleteUrl, {}, "DELETE")).status, 403);
     if (process.env.TEST_IMPORT_DIALOG) {
       const token = await encode({
         secret,
@@ -261,7 +263,11 @@ async function run() {
         token: { sub: "111", name: "Alex Renamed" },
       });
       await require("./verify-import-dialog.cjs")(base, token);
+    } else {
+      assert.equal((await a(deleteUrl, undefined, "DELETE")).status, 204);
     }
+    assert.equal((await ledger()).length, 0);
+    assert.equal((await a(deleteUrl, {}, "DELETE")).status, 404);
     console.log(
       "Statement privacy, overlap detection, atomic approvals, exclusions, links and refunds passed",
     );

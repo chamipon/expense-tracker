@@ -35,6 +35,6 @@ export function deleteExpense(
 ): Promise<void> {
 	return apiRequest<void>(`/expenses/${encodeURIComponent(expenseId)}`, {
 		method: "DELETE",
-		json: body && Object.keys(body).length > 0 ? body : undefined,
+		json: body ?? {},
 	});
 }

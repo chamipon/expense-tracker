@@ -69,6 +69,21 @@ module.exports = async function verifyDialog(base, token) {
     await button("Edit columns").click();
     await button("Back").click();
     await button("Cancel").click();
+    await button("Household expenses").click();
+    const purchase = page
+      .locator("button.record")
+      .filter({ hasText: "Groceries" });
+    await purchase.click();
+    await button("Delete").click();
+    const deleted = page.waitForResponse(
+      (r) =>
+        r.request().method() === "DELETE" && r.url().includes("/api/expenses/"),
+    );
+    await button("Confirm deletion").click();
+    assert.equal((await deleted).status(), 204);
+    await dialog.waitFor({ state: "hidden" });
+    await purchase.waitFor({ state: "detached" });
+    console.log("Confirmed expense deletion passed");
     console.log(
       "Desktop and mobile CSV import, pagination, saved settings and duplicates passed",
     );
