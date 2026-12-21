@@ -1,11 +1,13 @@
 import type { AlertState } from "../alerts";
 import mongoose, { Schema, Model } from "mongoose";
+import { categoryIcons, type CategoryChoice } from "../categoryIcons";
 export interface IHousehold {
   accountHome?: boolean;
   alerts?: AlertState;
   name: string;
   members: { userId: mongoose.Types.ObjectId; percent: number }[];
   categories: string[];
+  categoryIcons?: CategoryChoice[];
 }
 export function checkSettings(body: IHousehold) {
   if (!body || typeof body.name !== "string" || !body.name.trim())
@@ -33,7 +35,20 @@ export function checkSettings(body: IHousehold) {
       ))
   )
     throw new Error("Invalid categories.");
-  return { name: body.name.trim(), members, categories };
+  const icons = body.categoryIcons;
+  if (
+    icons !== undefined &&
+    (!Array.isArray(icons) ||
+      icons.some(
+        (item) =>
+          !item ||
+          !categories?.includes(item.category) ||
+          !categoryIcons.includes(item.icon),
+      ) ||
+      new Set(icons.map((item) => item.category)).size !== icons.length)
+  )
+    throw new Error("Invalid category icon.");
+  return { name: body.name.trim(), members, categories, categoryIcons: icons };
 }
 export const HouseholdSchema = new Schema<IHousehold>({
   accountHome: { type: Boolean, unique: true, sparse: true, immutable: true },
@@ -46,6 +61,13 @@ export const HouseholdSchema = new Schema<IHousehold>({
     },
   ],
   categories: [String],
+  categoryIcons: [
+    {
+      _id: false,
+      category: { type: String, required: true },
+      icon: { type: String, enum: categoryIcons, required: true },
+    },
+  ],
   alerts: Schema.Types.Mixed,
 });
 const Household: Model<IHousehold> =

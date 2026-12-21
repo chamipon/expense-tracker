@@ -16,16 +16,6 @@ import {
   Plus,
   Moon,
   Sun,
-  ShoppingBasket,
-  Utensils,
-  House,
-  Car,
-  ShoppingBag,
-  Zap,
-  Popcorn,
-  HeartPulse,
-  PawPrint,
-  Tag,
   Search,
   ReceiptText,
   Scale,
@@ -56,18 +46,12 @@ import {
 } from "@/lib/ledger";
 import { Modal, Settings, Settle, Editor, type Save } from "./forms";
 
-const icons = [
-  ShoppingBasket,
-  Utensils,
-  House,
-  Zap,
-  Car,
-  ShoppingBag,
-  Popcorn,
-  HeartPulse,
-  PawPrint,
-  Tag,
-];
+import {
+  CategoryChips,
+  IconPicker,
+  iconFor,
+  saveCategoryIcon,
+} from "./category-icons";
 const colors = [
   "#3282ea",
   "#f19a44",
@@ -109,6 +93,7 @@ type Panel =
   | { type: "alerts" }
   | { type: "settle"; transfer: Transfer }
   | { type: "settings" }
+  | { type: "icon"; category: string }
   | { type: "stop"; schedule: Schedule }
   | { type: "undo"; entry: Expense };
 
@@ -478,7 +463,7 @@ export default function Tracker({ householdId }: { householdId?: string }) {
       )}
       {shown.map((e) => {
         const i = categories.indexOf(e.category || "Other");
-        const Icon = icons[i] || Tag;
+        const Icon = iconFor(e.category || "Other", home.categoryIcons);
         const multi = e.payments.length > 1;
         const memberId = account?._id;
         const paid = e.payments.reduce(
@@ -487,7 +472,8 @@ export default function Tracker({ householdId }: { householdId?: string }) {
           0,
         );
         const share = e.shares.reduce(
-          (total, item) => total + (item.userId === memberId ? item.owedCents : 0),
+          (total, item) =>
+            total + (item.userId === memberId ? item.owedCents : 0),
           0,
         );
         const net = paid - share;
@@ -519,7 +505,11 @@ export default function Tracker({ householdId }: { householdId?: string }) {
               <span className="price">
                 <b
                   className={
-                    net > 0 ? "expense-credit" : net < 0 ? "expense-debit" : undefined
+                    net > 0
+                      ? "expense-credit"
+                      : net < 0
+                        ? "expense-debit"
+                        : undefined
                   }
                 >
                   {money(e.amountCents)}
@@ -971,11 +961,11 @@ export default function Tracker({ householdId }: { householdId?: string }) {
               <header>
                 <h2>Categories</h2>
               </header>
-              <div className="chips">
-                {categories.map((c) => (
-                  <small key={c}>{c}</small>
-                ))}
-              </div>
+              <CategoryChips
+                categories={categories}
+                choices={home.categoryIcons}
+                choose={(category) => show({ type: "icon", category })}
+              />
             </section>
           </div>
         )}
@@ -996,29 +986,51 @@ export default function Tracker({ householdId }: { householdId?: string }) {
         <Modal
           key={panel.type + ("copy" in panel ? String(panel.copy) : "")}
           title={
-            panel.type === "alerts"
-              ? "Balance alerts"
-              : panel.type === "stop"
-                ? "Remove schedule?"
-                : panel.type === "expense" && panel.schedule
-                  ? "Edit recurring payment"
-                  : panel.type === "expense" && panel.recurring
-                    ? "New recurring payment"
-                    : panel.type === "settings"
-                      ? "Edit household"
-                      : panel.type === "settle"
-                        ? "Settle up"
-                        : panel.type === "undo"
-                          ? "Remove repayment?"
-                          : panel.copy
-                            ? "Duplicate expense"
-                            : panel.entry
-                              ? "Edit expense"
-                              : "Add expense"
+            panel.type === "icon"
+              ? "Choose icon for " + panel.category
+              : panel.type === "alerts"
+                ? "Balance alerts"
+                : panel.type === "stop"
+                  ? "Remove schedule?"
+                  : panel.type === "expense" && panel.schedule
+                    ? "Edit recurring payment"
+                    : panel.type === "expense" && panel.recurring
+                      ? "New recurring payment"
+                      : panel.type === "settings"
+                        ? "Edit household"
+                        : panel.type === "settle"
+                          ? "Settle up"
+                          : panel.type === "undo"
+                            ? "Remove repayment?"
+                            : panel.copy
+                              ? "Duplicate expense"
+                              : panel.entry
+                                ? "Edit expense"
+                                : "Add expense"
           }
           close={() => show()}
         >
-          {panel.type === "alerts" ? (
+          {panel.type === "icon" ? (
+            <IconPicker
+              disabled={busy}
+              value={
+                home.categoryIcons?.find(
+                  (item) => item.category === panel.category,
+                )?.icon ?? "Tag"
+              }
+              onSelect={(icon) =>
+                save(
+                  () =>
+                    saveCategoryIcon(
+                      home,
+                      { category: panel.category, icon },
+                      !!account,
+                    ),
+                  "Category icon saved",
+                )
+              }
+            />
+          ) : panel.type === "alerts" ? (
             <Alerts {...common} />
           ) : panel.type === "stop" ? (
             <form
@@ -1081,9 +1093,11 @@ export default function Tracker({ householdId }: { householdId?: string }) {
                       {row.merchant} · {money(Math.abs(row.cents))}
                       <small>
                         {box?.accounts.find((a) => a.id === row.account)?.name}
-                        {" · "}{formatDate(row.date)}
+                        {" · "}
+                        {formatDate(row.date)}
                         {row.state === "refund" && " · Refund"}
-                        {row.shared !== undefined && row.shared !== Math.abs(row.cents) &&
+                        {row.shared !== undefined &&
+                          row.shared !== Math.abs(row.cents) &&
                           " · Shared " + money(row.shared)}
                       </small>
                     </div>

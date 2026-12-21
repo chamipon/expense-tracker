@@ -1,4 +1,11 @@
 import { useAccount } from "./account";
+import type { CategoryIcon } from "@server/categoryIcons";
+import {
+  CategoryChips,
+  IconPicker,
+  saveCategoryIcon,
+  withIcon,
+} from "./category-icons";
 import { useRef, useState, useEffect, type ReactNode } from "react";
 import type { Schedule } from "@/lib/api/types";
 import { Plus, X, Trash2, Copy, ArrowRight } from "lucide-react";
@@ -145,6 +152,8 @@ export function Settings({
   );
   const [custom, setCustom] = useState("");
   const [extras, setExtras] = useState<string[]>([]);
+  const [choices, setChoices] = useState(home?.categoryIcons ?? []);
+  const [choosing, setChoosing] = useState("");
   const [error, setError] = useState("");
   function resize(next: User[]) {
     setRows(next);
@@ -183,7 +192,12 @@ export function Settings({
               !all.some((c) => c.toLowerCase() === custom.trim().toLowerCase())
             )
               all.push(custom.trim());
-            const data = { name: name.trim(), members, categories: all };
+            const data = {
+              name: name.trim(),
+              members,
+              categories: all,
+              categoryIcons: choices,
+            };
             if (home) await updateHousehold(home._id, data);
             else {
               const created = await createHousehold(data);
@@ -271,11 +285,26 @@ export function Settings({
       {home && (
         <>
           <b>Categories</b>
-          <div className="chips">
-            {[...categories, ...extras].map((c) => (
-              <small key={c}>{c}</small>
-            ))}
-          </div>
+          <CategoryChips
+            categories={[...categories, ...extras]}
+            choices={choices}
+            choose={(c) => setChoosing(c === choosing ? "" : c)}
+          />
+          {choosing && (
+            <>
+              <b>Icon for {choosing}</b>
+              <IconPicker
+                value={
+                  choices.find((item) => item.category === choosing)?.icon ??
+                  "Tag"
+                }
+                onSelect={(icon) => {
+                  setChoices(withIcon(choices, { category: choosing, icon }));
+                  setChoosing("");
+                }}
+              />
+            </>
+          )}
           <div className="line">
             <input
               aria-label="New category"
@@ -295,6 +324,7 @@ export function Settings({
               }
               onClick={() => {
                 setExtras([...extras, custom.trim()]);
+                setChoosing(custom.trim());
                 setCustom("");
               }}
             >
@@ -380,6 +410,10 @@ export function Editor({
     input.current?.select();
   }
   const selected = category || custom.trim();
+  const [customIcon, setCustomIcon] = useState<CategoryIcon>("Tag");
+  const newCategory =
+    !category &&
+    !categories.some((c) => c.toLowerCase() === selected.toLowerCase());
   return (
     <form
       onSubmit={(e) => {
@@ -401,10 +435,17 @@ export function Editor({
           payments: [{ userId: payer, amountCents: cents }],
           shares: sharesFor(cents, payer, split),
         };
-        if (frequency) {
-          save(
-            () =>
-              apiRequest(
+        save(
+          async () => {
+            if (newCategory && customIcon !== "Tag") {
+              await saveCategoryIcon(
+                home,
+                { category: selected, icon: customIcon },
+                !!account,
+              );
+            }
+            if (frequency) {
+              return apiRequest(
                 "/schedules/" + home._id + (schedule ? "/" + schedule._id : ""),
                 {
                   method: schedule ? "PUT" : "POST",
@@ -415,17 +456,19 @@ export function Editor({
                     version: schedule?.version,
                   },
                 },
-              ),
-            schedule ? "Schedule updated" : "Recurring expense scheduled",
-          );
-          return;
-        }
-        save(
-          () =>
-            editing
+              );
+            }
+            return editing
               ? updateExpense(entry._id, { ...data, version: entry.version })
-              : createExpense({ ...data, createdBy: account?._id || payer }),
-          editing ? "Expense updated" : "Expense added",
+              : createExpense({ ...data, createdBy: account?._id || payer });
+          },
+          frequency
+            ? schedule
+              ? "Schedule updated"
+              : "Recurring expense scheduled"
+            : editing
+              ? "Expense updated"
+              : "Expense added",
         );
       }}
     >
@@ -612,6 +655,12 @@ export function Editor({
             onChange={(e) => setCustom(e.target.value)}
           />
         </label>
+      )}
+      {newCategory && (
+        <details>
+          <summary>Category icon · {customIcon}</summary>
+          <IconPicker value={customIcon} onSelect={setCustomIcon} />
+        </details>
       )}
       <div className="line">
         <b>Split</b>

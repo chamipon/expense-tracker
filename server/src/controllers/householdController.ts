@@ -67,7 +67,7 @@ export async function updateHousehold(req: Request, res: Response) {
 
 		const keys = Object.keys(body);
 		const unknown = keys.filter(
-			(k) => !["name", "members", "categories"].includes(k),
+			(k) => !["name", "members", "categories", "categoryIcons"].includes(k),
 		);
 		if (unknown.length > 0) {
 			return res.status(400).json({

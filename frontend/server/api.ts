@@ -4,6 +4,7 @@ import * as homes from "@server/controllers/householdController";
 import User from "@server/models/user";
 import Household, { checkSettings } from "@server/models/household";
 import Expense from "@server/models/expense";
+import { categoryIcons } from "@server/categoryIcons";
 import * as bills from "@server/controllers/expenseController";
 import { refreshAlerts, settings } from "@server/alerts";
 import { scheduleService, database } from "@server/schedules";
@@ -22,6 +23,47 @@ const routes: Record<string, Controller> = {
   "GET households": async (_, res) =>
     res.json(await Household.find({ accountHome: true }).lean()),
   "GET households/id": homes.getHouseholds,
+  "PATCH households/id/category-icon": async (req, res) => {
+    const { category, icon } = req.body ?? {};
+    if (
+      typeof category !== "string" ||
+      !category.trim() ||
+      category.length > 100 ||
+      !categoryIcons.includes(icon)
+    )
+      return res.sendStatus(400);
+    // Update one choice atomically, including on households created before icons.
+    const name = { $literal: category };
+    const home = await Household.findOneAndUpdate(
+      { _id: req.params.id, accountHome: true },
+      [
+        {
+          $set: {
+            categories: {
+              $cond: [
+                { $in: [name, { $ifNull: ["$categories", []] }] },
+                "$categories",
+                { $concatArrays: [{ $ifNull: ["$categories", []] }, [name]] },
+              ],
+            },
+            categoryIcons: {
+              $concatArrays: [
+                {
+                  $filter: {
+                    input: { $ifNull: ["$categoryIcons", []] },
+                    cond: { $ne: ["$$this.category", name] },
+                  },
+                },
+                { $literal: [{ category, icon }] },
+              ],
+            },
+          },
+        },
+      ],
+      { updatePipeline: true, returnDocument: "after" },
+    );
+    return home ? res.json(home) : res.sendStatus(404);
+  },
   "PUT households/id": async (req, res) => {
     let input;
     try {
@@ -31,7 +73,7 @@ const routes: Record<string, Controller> = {
         .status(400)
         .json({ message: "Check household name and percentages." });
     }
-    const { name, categories, members } = input;
+    const { name, categories, members, categoryIcons } = input;
     if (!members?.length) return res.sendStatus(400);
     const updated = await Household.findOneAndUpdate(
       {
@@ -40,7 +82,7 @@ const routes: Record<string, Controller> = {
         members: { $size: members.length },
         "members.userId": { $all: members.map((m) => m.userId) },
       },
-      { $set: { name, categories, members } },
+      { $set: { name, categories, members, categoryIcons } },
       { returnDocument: "after" },
     );
     if (!updated)

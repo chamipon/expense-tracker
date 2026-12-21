@@ -2,12 +2,14 @@ import { apiRequest } from "./client";
 import type { Household } from "./types";
 
 export interface CreateHouseholdInput {
+	categoryIcons?: Household["categoryIcons"];
 	name: string;
 	members?: Household["members"];
 	categories?: string[];
 }
 
 export interface UpdateHouseholdInput {
+	categoryIcons?: Household["categoryIcons"];
 	name: string;
 	members?: Household["members"];
 	categories?: string[];

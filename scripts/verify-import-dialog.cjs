@@ -16,7 +16,16 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     await page.goto(base);
     const button = (name) =>
       page.getByRole("button", { name, exact: typeof name === "string" });
+    await button("Household").click();
+    await button("Choose icon for Gift").click();
+    const savedIcon = page.waitForResponse((response) =>
+      response.url().endsWith("/category-icon"),
+    );
+    await button("Gift").click();
+    assert.equal((await savedIcon).status(), 200);
+    await page.locator("dialog").waitFor({state:"hidden"});
     await button("Expenses").click();
+    await page.locator(".record .lucide-gift").waitFor();
     await button(/Import CSV & inbox/).click();
     await button("Import CSV").click();
     const dialog = page.getByRole("dialog");
@@ -100,6 +109,7 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     ]);
     await other.goto(base);
     await other.getByRole("button", { name: "Expenses", exact: true }).click();
+    await other.locator(".record .lucide-gift").waitFor();
     const otherPurchase = other.locator("button.record").filter({ hasText: "Groceries" });
     assert.match(await otherPurchase.locator(".expense-debit").innerText(), /140\.00/);
     assert.match(await otherPurchase.innerText(), /You owe.*70\.00/);

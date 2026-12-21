@@ -174,7 +174,7 @@ async function run() {
       shared: 14000,
       percent: 50,
       title: "Groceries",
-      category: "Groceries",
+      category: "Gift",
     };
     assert.equal(
       (
