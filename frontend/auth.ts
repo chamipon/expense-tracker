@@ -5,7 +5,7 @@ import { allowed, configured } from "@/server/access";
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [Google],
   pages: { signIn: "/signin", error: "/signin" },
-  session: { strategy: "jwt", maxAge: 60 * 60 * 24 * 7 },
+  session: { strategy: "jwt", maxAge: 60 * 60 * 24 * 30 },
   callbacks: {
     signIn({ account, profile }) {
       return (
@@ -28,6 +28,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
 });
 
 export async function identity() {
-  const id = configured() ? (await auth())?.user?.id : undefined;
-  return { id, approved: allowed(id) };
+  const user = configured() ? (await auth())?.user : undefined;
+  const id = user?.id;
+  return { id, user, approved: allowed(id) };
 }

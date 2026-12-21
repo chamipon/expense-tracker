@@ -1,6 +1,7 @@
 "use client";
 import type { Schedule } from "@/lib/api/types";
 import { AlertBanner, AlertBell, Alerts } from "./alerts";
+import { AccountButton, Avatar, useAccount } from "./account";
 import Link from "next/link";
 import { useState, useEffect, useCallback } from "react";
 import {
@@ -111,6 +112,7 @@ type Panel =
   | { type: "undo"; entry: Expense };
 
 export default function Tracker({ householdId }: { householdId?: string }) {
+  const account = useAccount();
   const [ledger, setLedger] = useState<Ledger>();
   const [homes, setHomes] = useState<Household[]>([]);
   const [dark, setDark] = useState(false);
@@ -606,6 +608,7 @@ export default function Tracker({ householdId }: { householdId?: string }) {
             open={() => show({ type: "alerts" })}
           />
           {theme}
+          {account && <AccountButton member={account} />}
           <button
             className="primary add"
             disabled={busy}
@@ -837,11 +840,21 @@ export default function Tracker({ householdId }: { householdId?: string }) {
               </header>
               {people.map((p) => (
                 <div className="debt" key={p._id}>
-                  <span>{p.name}</span>
+                  {account && <Avatar member={p} />}
+                  <span>
+                    {p.name}
+                    {account?._id === p._id && <small>You</small>}
+                  </span>
                   <b>{defaults[p._id]}%</b>
                 </div>
               ))}
               <p>Default split for new expenses · CAD</p>
+              {account && people.length === 1 && (
+                <p>
+                  Your second household member will appear when they sign in
+                  with an approved Google account.
+                </p>
+              )}
               <p>
                 {local ? "Local file on this server" : "MongoDB"} · Shared
                 access

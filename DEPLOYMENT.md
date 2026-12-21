@@ -1,6 +1,6 @@
 # Deploy Hearth
 
-One Vercel project serves both the UI and API. Both approved Google accounts can view and edit the entire database. Dedicate a database to this household. There is no public signup granting ledger access.
+One Vercel project serves both the UI and API. Both approved Google accounts can view and edit the shared Google household. Dedicate a database to this household. There is no public signup granting ledger access.
 
 ## 1. Private configuration
 
@@ -17,18 +17,15 @@ Copy `frontend/.env.example` to `frontend/.env.local` if the latter is absent. T
 1. Import the personal GitHub repository into a new Vercel Hobby project. Choose Next.js, **Root Directory** `frontend`, Node 22, and include source files outside the root directory. Use the workspace lockfile, install from the repository root with `cd .. && pnpm install --frozen-lockfile` and run `pnpm build` in frontend. No second Express deployment is required. An unconfigured build displays a locked page.
 2. In [Google Auth Platform](https://console.cloud.google.com/auth/clients), configure branding and audience, and create a Web application client. For a testing audience add the two Google accounts as test users. Register the exact redirect URIs `https://YOUR-DOMAIN/api/auth/callback/google` and `http://localhost:3000/api/auth/callback/google`. Use only basic OpenID profile and email access. Set **AUTH_GOOGLE_ID** and **AUTH_GOOGLE_SECRET**.
 3. Set the environment variables in Vercel's **Production** environment. Initially leave **HEARTH_GOOGLE_IDS** blank. Redeploy after changing variables. Each person signs in at `/signin` to see their own permanent Google subject ID. Verify each ID with the intended person directly. Store one or two comma-separated IDs in **HEARTH_GOOGLE_IDS**. Blank or malformed lists deny access. [Google describes why subjects are stable](https://developers.google.com/identity/openid-connect/openid-connect).
-4. Keep the allowlist empty until import is complete. Then redeploy with the approved IDs and check both accounts. Removing an ID and redeploying revokes its access. Restrict old deployment URLs and remove obsolete deployments that retain old credentials. Use **Household → Account and sign-out** to leave a device.
+4. Redeploy with the approved IDs. Removing an ID and redeploying revokes access but keeps its ledger history. Restrict old deployment URLs that retain old credentials. Open the profile photo menu to sign out on a shared device.
 
-## 3. Move the ledger once
+## 3. Household membership
 
-Stop editing the file ledger during the final transfer. Back up `server/household.local.json` outside the repository. From the repository root run
+The first approved visit creates Our home with one member. The second approved member joins on their first visit and defaults change to 50/50. Adjust percentages under Household. Profile names and pictures synchronize from Google sessions. A stable Google subject identifies each member even if their name changes. A third person cannot replace an existing member automatically.
 
-```sh
-pnpm migrate
-pnpm migrate --apply
-```
+Sessions renew for 30 days when you open the dashboard or return to the tab. Google controls any account selection or consent requests. Install the app from the canonical HTTPS domain so the browser uses the right session.
 
-The first command validates locally. The second reads the connection and database from `frontend/.env.local` (existing shell variables take precedence). It uses a MongoDB transaction and refuses to merge into nonempty application collections. It preserves IDs, expense versions, repayments, categories, schedules, soft deletions and alerts. Check the counts and balances before switching both users to the hosted URL. The old file stays intact and does not sync. Arrange regular private database backups separately.
+The local file mode still supports manual member entry. Local ledgers and legacy imports are separate from the Google household. The migration script does not link those records to Google accounts.
 
 ## 4. CI and release
 

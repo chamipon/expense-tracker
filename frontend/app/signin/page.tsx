@@ -1,3 +1,5 @@
+import { redirect } from "next/navigation";
+import AutoLogin from "./auto-login";
 import Link from "next/link";
 import { identity, signIn, signOut } from "@/auth";
 import { configured, localMode } from "@/server/access";
@@ -6,13 +8,14 @@ export const dynamic = "force-dynamic";
 export default async function SignIn({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; signedOut?: string }>;
 }) {
   const local = localMode();
   const { id, approved } = local
     ? { id: null, approved: false }
     : await identity();
-  const { error } = await searchParams;
+  if (approved) redirect("/");
+  const { error, signedOut } = await searchParams;
   return (
     <div className="app">
       <main className="setup">
@@ -22,7 +25,7 @@ export default async function SignIn({
         </Link>
         <section>
           <div className="welcome">
-            <h1>{approved ? "Your account" : "Welcome home"}</h1>
+            <h1>Welcome home</h1>
             <p>Shared household expenses</p>
           </div>
           {local ? (
@@ -34,24 +37,16 @@ export default async function SignIn({
             <form
               action={async () => {
                 "use server";
-                await signOut({ redirectTo: "/signin" });
+                await signOut({ redirectTo: "/signin?signedOut=1" });
               }}
             >
-              {approved ? (
-                <Link className="primary" href="/">
-                  Open Hearth
-                </Link>
-              ) : (
-                <>
-                  <b>Waiting for household approval</b>
-                  <p>
-                    Share your Google account ID with the household owner. Once
-                    they add it to Hearth’s private settings, refresh this page.
-                  </p>
-                  <code style={{ overflowWrap: "anywhere" }}>{id}</code>
-                  <Link href="/">Check access</Link>
-                </>
-              )}
+              <b>Waiting for household approval</b>
+              <p>
+                Share your Google account ID with the household owner. Once they
+                add it to Hearth’s private settings, refresh this page.
+              </p>
+              <code style={{ overflowWrap: "anywhere" }}>{id}</code>
+              <Link href="/" prefetch={false}>Check access</Link>
               <button className="secondary">Sign out</button>
             </form>
           ) : (
@@ -74,7 +69,8 @@ export default async function SignIn({
                       account.
                     </p>
                   )}
-                  <button className="primary">Continue with Google</button>
+                  {!error && !signedOut && <AutoLogin />}
+                  <button className="primary">Sign in with Google</button>
                 </>
               ) : (
                 <p>

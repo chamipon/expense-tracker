@@ -1,23 +1,64 @@
 import type { Controller, Response as Reply } from "@server/http";
 import { connect } from "@server/db/hosted";
 import * as homes from "@server/controllers/householdController";
-import * as users from "@server/controllers/userController";
+import User from "@server/models/user";
+import Household, { checkSettings } from "@server/models/household";
+import Expense from "@server/models/expense";
 import * as bills from "@server/controllers/expenseController";
 import { refreshAlerts, settings } from "@server/alerts";
 import { scheduleService, database } from "@server/schedules";
 
-export const scheduler = scheduleService(database);
+export const scheduler = scheduleService({
+  ...database,
+  async list(id) {
+    if (id) return database.list(id);
+    const home = await Household.findOne({ accountHome: true })
+      .select("_id")
+      .lean();
+    return home ? database.list(String(home._id)) : [];
+  },
+});
 const routes: Record<string, Controller> = {
-  "GET households": homes.listHouseholds,
-  "POST households": homes.createHousehold,
+  "GET households": async (_, res) =>
+    res.json(await Household.find({ accountHome: true }).lean()),
   "GET households/id": homes.getHouseholds,
-  "PUT households/id": homes.updateHousehold,
-  "DELETE households/id": homes.deleteHousehold,
-  "GET users": users.listUsers,
-  "POST users": users.createUser,
-  "GET users/id": users.getUsers,
-  "PUT users/id": users.updateUser,
-  "DELETE users/id": users.deleteUser,
+  "PUT households/id": async (req, res) => {
+    let input;
+    try {
+      input = checkSettings(req.body);
+    } catch {
+      return res
+        .status(400)
+        .json({ message: "Check household name and percentages." });
+    }
+    const { name, categories, members } = input;
+    if (!members?.length) return res.sendStatus(400);
+    const updated = await Household.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        accountHome: true,
+        members: { $size: members.length },
+        "members.userId": { $all: members.map((m) => m.userId) },
+      },
+      { $set: { name, categories, members } },
+      { returnDocument: "after" },
+    );
+    if (!updated)
+      return res
+        .status(409)
+        .json({ message: "Household members changed. Reload and try again." });
+    return res.json(updated);
+  },
+  "GET users": async (_, res) => {
+    const home = await Household.findOne({ accountHome: true }).lean();
+    return res.json(
+      await User.find({
+        _id: { $in: home?.members.map((m) => m.userId) ?? [] },
+      })
+        .select("name image")
+        .lean(),
+    );
+  },
   "POST expenses": bills.createExpense,
   "GET expenses/id": bills.getExpenses,
   "PUT expenses/id": bills.updateExpense,
@@ -85,6 +126,22 @@ export async function dispatch(request: Request, path: string[]) {
     await connect();
     if (method === "GET" && resource === "households" && !first)
       await scheduler.tick();
+    // The original local/test ledger is separate from the Google household.
+    const homeId =
+      resource === "expenses" && method !== "GET" ? body?.householdId : first;
+    if (resource !== "users" && !(resource === "households" && !first)) {
+      const home = await Household.findOne({ accountHome: true }).lean();
+      if (!home) return new Response(null, { status: 404 });
+      if (resource === "expenses" && first && method !== "GET") {
+        if (!(await Expense.exists({ _id: first, householdId: home._id })))
+          return new Response(null, { status: 404 });
+      }
+      if (
+        !(resource === "expenses" && method === "DELETE") &&
+        String(home._id) !== homeId
+      )
+        return new Response(null, { status: 404 });
+    }
     await handler({ params, body, method }, reply);
     return response ?? new Response(null, { status: 500 });
   } catch {

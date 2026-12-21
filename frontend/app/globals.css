@@ -1125,3 +1125,87 @@ form > .primary {
     padding-inline: 5px;
   }
 }
+.account {
+  position: relative;
+  flex: none;
+}
+.account summary {
+  cursor: pointer;
+  list-style: none;
+  border-radius: 50%;
+}
+.account summary::-webkit-details-marker {
+  display: none;
+}
+.account summary:focus-visible,
+.account[open] summary {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+.account > div {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 12px);
+  right: 0;
+  padding: 16px;
+  width: min(225px, 58vw);
+  display: grid;
+  overflow-wrap: anywhere;
+  background: var(--card);
+  box-shadow: 0 10px 32px #14284c24;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.account button {
+  margin-top: 14px;
+}
+.portrait,
+.debt .portrait {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--blue);
+  font-weight: 650;
+  font-size: 13px;
+}
+@media (min-width: 761px) and (max-width: 1160px) {
+  .bar:has(.account) {
+    gap: 5px;
+    padding-inline: 10px;
+  }
+  .bar:has(.account) .brand {
+    margin-right: 5px;
+  }
+  .bar:has(.account) nav button {
+    padding-inline: 5px;
+  }
+  .bar:has(.account) nav svg {
+    display: none;
+  }
+}
+@media (max-width: 470px), (min-width: 761px) and (max-width: 840px) {
+  .bar:has(.account) {
+    gap: 5px;
+  }
+  .bar:has(.account) .brand i {
+    display: none;
+  }
+  .account > div {
+    right: -64px;
+  }
+}
+@media (max-width: 370px) {
+  .bar:has(.account) .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  .bar:has(.account) .brand i {
+    display: block;
+  }
+}

@@ -1,6 +1,7 @@
 import type { AlertState } from "../alerts";
 import mongoose, { Schema, Model } from "mongoose";
 export interface IHousehold {
+  accountHome?: boolean;
   alerts?: AlertState;
   name: string;
   members: { userId: mongoose.Types.ObjectId; percent: number }[];
@@ -35,6 +36,7 @@ export function checkSettings(body: IHousehold) {
   return { name: body.name.trim(), members, categories };
 }
 export const HouseholdSchema = new Schema<IHousehold>({
+  accountHome: { type: Boolean, unique: true, sparse: true, immutable: true },
   name: { type: String, trim: true, required: true },
   members: [
     {

@@ -26,6 +26,7 @@ export interface Household {
 }
 
 export interface User {
+	image?: string;
 	_id: string;
 	name: string;
 }

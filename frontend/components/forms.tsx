@@ -1,3 +1,4 @@
+import { useAccount } from "./account";
 import { useRef, useState, useEffect, type ReactNode } from "react";
 import type { Schedule } from "@/lib/api/types";
 import { Plus, X, Trash2, Copy, ArrowRight } from "lucide-react";
@@ -129,6 +130,7 @@ export function Settings({
   busy,
   used,
 }: { home: Household | null; used: Set<string> } & Omit<Common, "home">) {
+  const account = useAccount();
   const [name, setName] = useState(home?.name || "Our home");
   const [rows, setRows] = useState<User[]>(
     people.length
@@ -156,7 +158,7 @@ export function Settings({
         if (
           !name.trim() ||
           names.includes("") ||
-          new Set(names).size !== names.length
+          (!account && new Set(names).size !== names.length)
         )
           return setError(
             "Give the household and each member a name. Member names must be unique.",
@@ -203,47 +205,53 @@ export function Settings({
       </label>
       <div className="line">
         <b>Members</b>
-        <button
-          type="button"
-          className="link"
-          onClick={() =>
-            resize([...rows, { name: "", _id: "new" + Date.now() }])
-          }
-        >
-          <Plus /> Add member
-        </button>
+        {!account && (
+          <button
+            type="button"
+            className="link"
+            onClick={() =>
+              resize([...rows, { name: "", _id: "new" + Date.now() }])
+            }
+          >
+            <Plus /> Add member
+          </button>
+        )}
       </div>
-      <div className="stack">
-        {rows.map((p, i) => (
-          <div className="line" key={p._id}>
-            <input
-              aria-label={"Member " + (i + 1)}
-              required
-              data-focus={i === 0 || undefined}
-              maxLength={40}
-              placeholder={i === 0 ? "Your name" : "Member name"}
-              value={p.name}
-              onChange={(e) =>
-                setRows(
-                  rows.map((u) =>
-                    u === p ? { ...p, name: e.target.value } : u,
-                  ),
-                )
-              }
-            />
-            {rows.length > 1 && !used.has(p._id) && (
-              <button
-                type="button"
-                aria-label={"Remove member " + (i + 1)}
-                onClick={() => resize(rows.filter((u) => u !== p))}
-              >
-                <X />
-              </button>
-            )}
-          </div>
-        ))}
-      </div>
-      {home && (
+      {account ? (
+        <small>Names and photos come from your Google accounts.</small>
+      ) : (
+        <div className="stack">
+          {rows.map((p, i) => (
+            <div className="line" key={p._id}>
+              <input
+                aria-label={"Member " + (i + 1)}
+                required
+                data-focus={i === 0 || undefined}
+                maxLength={40}
+                placeholder={i === 0 ? "Your name" : "Member name"}
+                value={p.name}
+                onChange={(e) =>
+                  setRows(
+                    rows.map((u) =>
+                      u === p ? { ...p, name: e.target.value } : u,
+                    ),
+                  )
+                }
+              />
+              {rows.length > 1 && !used.has(p._id) && (
+                <button
+                  type="button"
+                  aria-label={"Remove member " + (i + 1)}
+                  onClick={() => resize(rows.filter((u) => u !== p))}
+                >
+                  <X />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {home && !account && (
         <small>
           Members with recorded activity stay in the household. Set their share
           to 0% to exclude them from new default splits.
@@ -326,6 +334,7 @@ export function Editor({
   duplicate: () => void;
 } & Common) {
   const ids = people.map((p) => p._id);
+  const account = useAccount();
   const editing = entry && !copy && !schedule;
   const [frequency, setFrequency] = useState(
     schedule?.frequency || (recurring ? "Monthly" : ""),
@@ -340,6 +349,7 @@ export function Editor({
   );
   const [payer, setPayer] = useState(
     entry?.payments[0].userId ||
+      account?._id ||
       entries.find((e) => e.kind !== "settlement")?.payments[0].userId ||
       ids[0],
   );
@@ -357,8 +367,12 @@ export function Editor({
   function choose(e: Expense) {
     setTitle(e.description);
     setCategory(e.category || "Other");
-    setSplit(priorSplit(e, ids, defaults));
-    setPayer(e.payments[0].userId);
+    setSplit(
+      account && e.shares.length !== ids.length
+        ? defaults
+        : priorSplit(e, ids, defaults),
+    );
+    if (!account) setPayer(e.payments[0].userId);
     setOpen(false);
     input.current?.focus();
     input.current?.select();
@@ -408,7 +422,7 @@ export function Editor({
           () =>
             editing
               ? updateExpense(entry._id, { ...data, version: entry.version })
-              : createExpense({ ...data, createdBy: payer }),
+              : createExpense({ ...data, createdBy: account?._id || payer }),
           editing ? "Expense updated" : "Expense added",
         );
       }}
