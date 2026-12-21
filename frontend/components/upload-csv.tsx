@@ -7,8 +7,10 @@ import {
   UploadCloud,
 } from "lucide-react";
 import { money } from "@/lib/ledger";
+import { classify } from "@/lib/finance";
 import {
   guess,
+  accountTypes,
   mapped,
   privateLabel,
   unseen,
@@ -37,6 +39,7 @@ export function Upload({
   initial: string;
 }) {
   const [account, setAccount] = useState(initial);
+  const [type, setType] = useState<(typeof accountTypes)[number]>("Chequing");
   const [creating, setCreating] = useState(!box.accounts.length);
   const [previousId, setPreviousId] = useState(initial);
   const saved = box.accounts.find((a) => a.id === account);
@@ -85,18 +88,20 @@ export function Upload({
   );
   const signature = map.header ? labels.map(privateLabel) : [];
   const different =
-    !!saved &&
+    !!saved?.mapping &&
     JSON.stringify(signature) !== JSON.stringify(saved.mapping.labels);
   const ready = !!lines.length && !issue;
   const fast =
     saved &&
-    saved.mapping.header &&
+    saved.mapping?.header &&
     !different &&
     !edited &&
     ready &&
     !invalid.length;
   const exclusions = fresh.filter(
-    (l) => ruleFor(l, box.rules)?.action === "exclude",
+    (l) =>
+      ruleFor(l, box.rules)?.action === "exclude" ||
+      classify(l, box)?.kind === "Income",
   ).length;
   const duplicates = lines.length - fresh.length;
   const freshSet = new Set(fresh);
@@ -205,6 +210,7 @@ export function Upload({
             await commit({
               account: {
                 id: account,
+                type: saved?.type ?? type,
                 name: name.trim(),
                 mapping: { ...map, labels: signature },
               },
@@ -302,6 +308,19 @@ export function Upload({
                   </>
                 )}
               </div>
+              {creating && (
+                <label>
+                  Account type
+                  <select
+                    value={type}
+                    onChange={(e) => setType(e.target.value as typeof type)}
+                  >
+                    {accountTypes.map((t) => (
+                      <option key={t}>{t}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {accountIssue && (
                 <small className="error" role="alert">
                   {accountIssue}
@@ -358,8 +377,11 @@ export function Upload({
               )}
               <small className="csvPrivacy">
                 <LockKeyhole />
-                The file stays on this device. Imported transactions are private
-                until you share an expense.
+                {saved?.visibility === "Shared"
+                  ? "Your household can see every imported transaction on this account."
+                  : saved?.visibility === "Shared totals"
+                    ? "Your household can see monthly totals for this account."
+                    : "Transactions are private in Finances. You choose which expenses to split."}
               </small>
             </>
           )}
@@ -486,9 +508,9 @@ export function Upload({
               </div>
               <div className="csvNumbers">
                 {[
-                  [fresh.length - exclusions, "To review"],
+                  [fresh.length - exclusions, "Split inbox"],
                   [duplicates, "Duplicates skipped"],
-                  [exclusions, "Excluded by rules"],
+                  [exclusions, "Finances only"],
                   [invalid.length, "Invalid rows"],
                 ].map(([n, label]) => (
                   <div key={label}>
@@ -498,8 +520,8 @@ export function Upload({
                 ))}
               </div>
               <p>
-                Check that purchases and credits look right. Importing won’t
-                change your household balance.
+                All new entries go to Finances. Review purchases and credits
+                before splitting them.
               </p>
               <div className="csvTable">
                 <div className="csvRow csvHead">
@@ -519,9 +541,10 @@ export function Upload({
                     <span>
                       {!freshSet.has(l)
                         ? "Skip duplicate"
-                        : ruleFor(l, box.rules)?.action === "exclude"
-                          ? "Excluded"
-                          : "Inbox"}
+                        : ruleFor(l, box.rules)?.action === "exclude" ||
+                            classify(l, box)?.kind === "Income"
+                          ? "Finances only"
+                          : "Also in split inbox"}
                     </span>
                   </div>
                 ))}

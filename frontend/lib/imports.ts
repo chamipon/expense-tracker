@@ -12,9 +12,45 @@ export type Mapping = {
   decimal: "." | ",";
   labels: string[];
 };
-export type Account = { id: string; name: string; mapping: Mapping };
+export const accountTypes = ["Chequing", "Savings", "Credit card"] as const;
+export const visibility = ["Private", "Shared totals", "Shared"] as const;
+export type Account = {
+  id: string;
+  name: string;
+  mapping?: Mapping;
+  type?: (typeof accountTypes)[number];
+  visibility?: (typeof visibility)[number];
+};
+export type Kind = "Expense" | "Income" | "Refund" | "Transfer" | "Credit";
+export type Allocation = { category: string; cents: number };
+export type FinanceRule = {
+  match: string;
+  incoming: boolean;
+  kind: Kind;
+  category: string;
+};
+export type FinanceChange =
+  | { settings: Required<Omit<Account, "mapping">> }
+  | {
+      transaction: Line & {
+        id?: string;
+        account: string;
+        kind: Kind;
+        allocations: Allocation[];
+      };
+      remember?: boolean;
+      personal?: boolean;
+    }
+  | { pair: string; other: string }
+  | { unpair: string }
+  | { deleteManual: string }
+  | { forget: string; incoming: boolean };
 export type Line = { date: string; merchant: string; cents: number };
 export type Row = Line & {
+  kind?: Kind;
+  allocations?: Allocation[];
+  manual?: boolean;
+  counterpart?: string;
   id: string;
   account: string;
   state: "pending" | "excluded" | "linked" | "posted" | "refund";
@@ -31,6 +67,7 @@ export type Rule = {
   title: string;
 };
 export type Inbox = {
+  financeRules?: FinanceRule[];
   revision: number;
   accounts: Account[];
   rows: Row[];
@@ -47,6 +84,7 @@ export type Decision = {
   version?: number;
 };
 export type Change =
+  | { finance: FinanceChange }
   | { account: Account; lines: Line[] }
   | { removeAccount: string }
   | { removeRule: string }

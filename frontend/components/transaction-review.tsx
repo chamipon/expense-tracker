@@ -158,7 +158,16 @@ export function Review({
                 title: title.trim() || row.merchant,
               }
             : undefined;
-          if (await p.commit({ decisions: [d], rule })) close();
+          if (
+            await p.commit({
+              decisions:
+                row.state === "excluded"
+                  ? [{ id: row.id, action: "undo" }, d]
+                  : [d],
+              rule,
+            })
+          )
+            close();
         }}
       >
         <div className="csvPreview">
@@ -201,6 +210,24 @@ export function Review({
         </label>
         {action !== "exclude" && (
           <>
+            {row.allocations && row.allocations.length > 1 && (
+              <div className="chips">
+                {row.allocations.map((a, i) => (
+                  <button
+                    type="button"
+                    className="secondary"
+                    key={i}
+                    onClick={() => {
+                      setShared((a.cents / 100).toFixed(2));
+                      if (share && p.categories.includes(a.category))
+                        setCategory(a.category);
+                    }}
+                  >
+                    {a.category} · {money(a.cents)}
+                  </button>
+                ))}
+              </div>
+            )}
             <label>
               {refund ? "Shared refund" : "Shared amount"} (CAD)
               <input
@@ -214,7 +241,8 @@ export function Review({
               />
               <small>
                 Personal portion ·{" "}
-                {money(Math.max(0, Math.abs(row.cents) - cents))} stays private
+                {money(Math.max(0, Math.abs(row.cents) - cents))} outside the
+                split
               </small>
             </label>
             {share ? (

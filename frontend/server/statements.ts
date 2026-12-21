@@ -7,6 +7,17 @@ import Expense from "@server/models/expense";
 import { afterChange } from "@server/alerts";
 import { sharesFor } from "@/lib/ledger";
 import {
+  classify,
+  kindOf,
+  total,
+  matches,
+  type SharedAccount,
+} from "@/lib/finance";
+import {
+  accountTypes,
+  visibility,
+  type FinanceChange,
+  type Row,
   day,
   empty,
   privateLabel,
@@ -93,6 +104,182 @@ function saveRule(box: Inbox, r: Rule) {
   ];
 }
 
+// Explicit projection prevents exposing import mappings, links, or private accounts.
+function sharedAccounts(box: Inbox, owner: string): SharedAccount[] {
+  return box.accounts
+    .filter(
+      (a) => a.visibility === "Shared" || a.visibility === "Shared totals",
+    )
+    .map((a) => {
+      const rows = box.rows.filter((r) => r.account === a.id);
+      const months: Record<string, ReturnType<typeof total>> = {};
+      for (const row of rows) {
+        const key = row.date.slice(0, 7);
+        const sum = (months[key] ??= { income: 0, spending: 0, credits: 0 });
+        const t = total([row]);
+        sum.income += t.income;
+        sum.spending += t.spending;
+        sum.credits += t.credits;
+      }
+      return {
+        owner,
+        id: a.id,
+        name: a.name,
+        type: a.type ?? "Chequing",
+        months,
+        rows:
+          a.visibility === "Shared"
+            ? rows.map((r) => ({
+                date: r.date,
+                merchant: r.merchant,
+                cents: r.cents,
+                kind: kindOf(r),
+                allocations: r.allocations,
+              }))
+            : undefined,
+      };
+    });
+}
+function financeChange(box: Inbox, cmd: FinanceChange) {
+  const find = (id: string) => {
+    const row = box.rows.find((r) => r.id === id);
+    check(row, "Transaction not found.");
+    return row;
+  };
+  if ("settings" in cmd) {
+    const { id, type, visibility: scope } = cmd.settings;
+    const name = text(cmd.settings.name, 60);
+    check(
+      privateLabel(name) === name && !/\d{8,}/.test(name),
+      "Leave account numbers out of the name.",
+    );
+    check(accountTypes.includes(type) && visibility.includes(scope));
+    const existing = box.accounts.find((a) => a.id === id);
+    check(id === "" || existing);
+    check(
+      !box.accounts.some(
+        (a) => a.id !== id && a.name.toLowerCase() === name.toLowerCase(),
+      ),
+      "Account name already in use.",
+    );
+    if (existing) Object.assign(existing, { name, type, visibility: scope });
+    else
+      box.accounts.unshift({ id: randomUUID(), name, type, visibility: scope });
+  } else if ("transaction" in cmd) {
+    const t = cmd.transaction;
+    const { date, cents, kind, account } = t;
+    const merchant = privateLabel(text(t.merchant));
+    check(box.accounts.some((a) => a.id === account));
+    check(
+      typeof date === "string" &&
+        date &&
+        day(date, "ymd") === date &&
+        Number.isSafeInteger(cents) &&
+        cents &&
+        Math.abs(cents) <= 99999999999,
+    );
+    check(
+      (cents > 0
+        ? ["Expense", "Transfer"]
+        : ["Income", "Credit", "Refund", "Transfer"]
+      ).includes(kind),
+    );
+    const old = t.id ? find(t.id) : undefined;
+    if (old) {
+      check(!old.counterpart, "Unpair this transfer first.");
+      if (!old.manual || old.expense)
+        check(
+          old.account === account &&
+            old.date === date &&
+            old.cents === cents &&
+            old.merchant === merchant,
+          "Original transaction details are locked.",
+        );
+      if (old.expense)
+        check(
+          kind === (cents > 0 ? "Expense" : "Refund"),
+          "Unlink the household expense first.",
+        );
+    }
+    check(Array.isArray(t.allocations) && t.allocations.length <= 30);
+    const allocations = t.allocations.map((a) => {
+      check(
+        Number.isSafeInteger(a.cents) &&
+          a.cents > 0 &&
+          a.cents <= Math.abs(cents),
+      );
+      return { category: text(a.category, 100), cents: a.cents };
+    });
+    check(
+      allocations.reduce((sum, a) => sum + a.cents, 0) ===
+        (kind === "Transfer" || kind === "Credit" ? 0 : Math.abs(cents)),
+      "Categories must add up to the full transaction.",
+    );
+    const incoming = cents < 0;
+    if (cmd.remember) {
+      const match = merchantKey(merchant);
+      check(
+        match && allocations.length === 1,
+        "Choose one category for this merchant rule.",
+      );
+      box.financeRules = [
+        { match, incoming, kind, category: allocations[0].category },
+        ...(box.financeRules ?? []).filter(
+          (r) => r.match !== match || r.incoming !== incoming,
+        ),
+      ];
+    }
+    const row: Row = old ?? {
+      id: randomUUID(),
+      manual: true,
+      account,
+      date,
+      cents,
+      merchant,
+      state: "excluded",
+    };
+    Object.assign(row, { account, date, cents, merchant, kind, allocations });
+    if (
+      kind === "Transfer" ||
+      kind === "Income" ||
+      (cmd.personal && row.state === "pending")
+    )
+      row.state = "excluded";
+    if (!old) box.rows.push(row);
+  } else if ("pair" in cmd) {
+    const first = find(cmd.pair),
+      second = find(cmd.other);
+    check(
+      matches(first, second),
+      "Choose opposite amounts on different accounts within seven days.",
+    );
+    for (const row of [first, second]) {
+      row.counterpart = row === first ? second.id : first.id;
+      row.kind = "Transfer";
+      row.state = "excluded";
+      delete row.allocations;
+    }
+  } else if ("unpair" in cmd) {
+    const row = find(cmd.unpair);
+    check(row.counterpart);
+    const other = find(row.counterpart);
+    check(other.counterpart === row.id);
+    delete other.counterpart;
+    delete row.counterpart;
+  } else if ("deleteManual" in cmd) {
+    const row = find(cmd.deleteManual);
+    check(
+      row.manual && !row.expense && !row.counterpart,
+      "Remove links first.",
+    );
+    box.rows = box.rows.filter((r) => r !== row);
+  } else if ("forget" in cmd) {
+    box.financeRules = box.financeRules?.filter(
+      (r) => r.match !== cmd.forget || r.incoming !== cmd.incoming,
+    );
+  } else check(false);
+}
+
 export async function statements(subject: string, request: Request) {
   try {
     await connect();
@@ -110,7 +297,25 @@ export async function statements(subject: string, request: Request) {
     const read = async (session?: mongoose.ClientSession): Promise<Inbox> =>
       (await collection.findOne(filter, { projection: { _id: 0 }, session })) ??
       structuredClone(empty);
-    if (request.method === "GET") return Response.json(await read());
+    if (
+      request.method === "GET" &&
+      new URL(request.url).searchParams.has("shared")
+    ) {
+      const others = home.members.filter((m) => String(m.userId) !== owner);
+      const accounts = await Promise.all(
+        others.map(async (m) => {
+          const box = await collection.findOne({ _id: m.userId });
+          return box ? sharedAccounts(box, String(m.userId)) : [];
+        }),
+      );
+      return Response.json(accounts.flat(), {
+        headers: { "Cache-Control": "private, no-store" },
+      });
+    }
+    if (request.method === "GET")
+      return Response.json(await read(), {
+        headers: { "Cache-Control": "private, no-store" },
+      });
     if (request.method !== "POST") return new Response(null, { status: 405 });
     check(request.headers.get("content-type")?.startsWith("application/json"));
     const cmd: Change & { revision: number } = await request.json();
@@ -124,16 +329,14 @@ export async function statements(subject: string, request: Request) {
           cmd.revision === box.revision,
           "Your inbox changed. Reload before continuing.",
         );
-        if ("account" in cmd) {
+        if ("finance" in cmd) financeChange(box, cmd.finance);
+        else if ("account" in cmd) {
           const name = text(cmd.account.name, 60);
           check(
             privateLabel(name) === name,
             "Leave account numbers out of the name.",
           );
-          check(
-            !/\d{8,}/.test(name),
-            "Leave account numbers out of the name.",
-          );
+          check(!/\d{8,}/.test(name), "Leave account numbers out of the name.");
           const id = cmd.account.id ? text(cmd.account.id, 50) : randomUUID();
           check(!cmd.account.id || box.accounts.some((a) => a.id === id));
           check(
@@ -142,8 +345,20 @@ export async function statements(subject: string, request: Request) {
             ),
             "Choose the existing account or a different name.",
           );
+          const prior = box.accounts.find((a) => a.id === id);
+          check(cmd.account.mapping || (prior && cmd.lines?.length === 0));
+          const type = prior?.type ?? cmd.account.type ?? "Chequing";
+          check(accountTypes.includes(type));
           box.accounts = [
-            { id, name, mapping: mapping(cmd.account.mapping) },
+            {
+              ...prior,
+              id,
+              name,
+              type,
+              mapping: cmd.account.mapping
+                ? mapping(cmd.account.mapping)
+                : prior?.mapping,
+            },
             ...box.accounts.filter((a) => a.id !== id),
           ];
           check(Array.isArray(cmd.lines) && cmd.lines.length <= 3000);
@@ -164,14 +379,30 @@ export async function statements(subject: string, request: Request) {
           });
           for (const line of unseen(lines, box.rows, id)) {
             const exclude = ruleFor(line, box.rules)?.action === "exclude";
+            const rule = classify(line, box);
             box.rows.push({
               ...line,
+              ...(rule
+                ? {
+                    kind: rule.kind,
+                    allocations: [
+                      { category: rule.category, cents: Math.abs(line.cents) },
+                    ],
+                  }
+                : {}),
               id: randomUUID(),
               account: id,
-              state: exclude ? "excluded" : "pending",
+              state:
+                exclude || rule?.kind === "Income" ? "excluded" : "pending",
             });
           }
         } else if ("removeAccount" in cmd) {
+          check(
+            !box.rows.some(
+              (r) => r.account === cmd.removeAccount && r.counterpart,
+            ),
+            "Unpair transfers before deleting this account.",
+          );
           box.accounts = box.accounts.filter((a) => a.id !== cmd.removeAccount);
           box.rows = box.rows.filter((r) => r.account !== cmd.removeAccount);
         } else if ("removeRule" in cmd) {
@@ -183,6 +414,12 @@ export async function statements(subject: string, request: Request) {
             const row = box.rows.find((r) => r.id === d.id);
             check(row, "Transaction not found.");
             if (d.action === "undo") {
+              check(
+                !row.counterpart &&
+                  row.kind !== "Income" &&
+                  row.kind !== "Transfer",
+                "Change the transaction type in Finances first.",
+              );
               if (row.state === "refund") {
                 const e = await Expense.findOne({
                   _id: row.expense,
@@ -239,6 +476,12 @@ export async function statements(subject: string, request: Request) {
               row.state = "excluded";
               continue;
             }
+            check(
+              !row.counterpart &&
+                kindOf(row) !== "Transfer" &&
+                kindOf(row) !== "Income",
+              "Change the financial classification first.",
+            );
             const cents = d.shared ?? Math.abs(row.cents);
             check(
               Number.isSafeInteger(cents) &&
@@ -338,6 +581,7 @@ export async function statements(subject: string, request: Request) {
                 e.version++;
                 await e.save({ session });
                 row.state = "refund";
+                row.kind = "Refund";
                 changed = true;
               }
               row.expense = d.expense;
@@ -349,7 +593,7 @@ export async function statements(subject: string, request: Request) {
         box.revision++;
         check(
           Buffer.byteLength(JSON.stringify(box)) < 3500000,
-          "Inbox full. Remove an old account before importing more.",
+          "Financial history has reached its storage limit. No changes were saved.",
         );
         await collection.replaceOne(filter, box, { session, upsert: true });
         return box;

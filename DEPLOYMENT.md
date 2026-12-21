@@ -39,6 +39,14 @@ Visit the production HTTPS address. On iPhone use Safari's Share menu and Add to
 
 ## 6. CSV statements
 
+In hosted mode, use the selector under Hearth to switch between Shared expenses and Finances. The selection is stored per member on this device. The same statement records power both workspaces. Existing imports need no copy or re-import. Accounts without visibility settings are private, and the account type initially displays as Chequing. Adjust it under Finances → Accounts.
+
+Finances counts the full CAD transaction once, including purchases excluded from household splitting. Positive stored cents represent money going out. Classify incoming credits as income, refunds or transfers. Refunds reduce spending. Unclassified credits and transfers do not affect net income. Confirm opposite amounts across your accounts within seven days to pair transfers. Unpairing retains both transfer classifications. Financial allocations and merchant rules are independent of household shares and split rules.
+
+Only account owners can edit their records. Shared totals exposes the account name, type and monthly summary. Shared additionally exposes merchant, date, amount, classification and allocations, including history. The review queue, rules and CSV mapping stay with the owner. All visibility changes apply to future reads. Closing access cannot recall information already seen.
+
+Each member's account data, rules and transaction history share the existing 3,500,000-byte JSON limit. Check capacity before large imports. Deleting an account also removes manual transactions. Keep source statements separately.
+
 Sign in and open **Expenses → Import CSV & inbox → Import CSV**. Use a separate nickname for each CAD account. The signed-in member owns that account and pays its purchases. Choose the same account for later files to reuse the column mapping and detect overlaps. The unauthenticated local ledger has no private inbox.
 
 Use a UTF-8 file up to 4 MB with at most 3,000 transactions. Choose comma, semicolon or tab, set the header option and date order, then map the description and amounts. Dates need a four-digit year. Confirm that charges appear as purchases and deposits as credits before importing. Invalid rows require explicit confirmation to skip.

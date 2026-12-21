@@ -1,6 +1,7 @@
 "use client";
 import type { Schedule } from "@/lib/api/types";
 import { Statements } from "./statements";
+import { Finances } from "./finances";
 import { MonthPager } from "./month-pager";
 import { SpendingTrend, PaymentsReport } from "./reports";
 import type { Inbox } from "@/lib/imports";
@@ -101,7 +102,7 @@ type Panel =
   | { type: "stop"; schedule: Schedule }
   | { type: "undo"; entry: Expense };
 
-function StatementHeading() {
+function StatementHeading({ shared }: { shared: boolean }) {
   const [visible, setVisible] = useState(false);
   return (
     <div className="statementHeading">
@@ -134,7 +135,9 @@ function StatementHeading() {
         <Info aria-hidden="true" />
       </button>
       <span id="statement-privacy" role="tooltip" hidden={!visible}>
-        Only visible to you
+        {shared
+          ? "Only you see this link. Shared account details are visible in Finances."
+          : "Only visible to you"}
       </span>
     </div>
   );
@@ -142,6 +145,17 @@ function StatementHeading() {
 
 export default function Tracker({ householdId }: { householdId?: string }) {
   const account = useAccount();
+  const [finance, setFinance] = useState(false);
+  const [focusRow, setFocusRow] = useState("");
+  function workspace(next: boolean, id = "") {
+    setPanel(undefined);
+    setFocusRow(id);
+    setFinance(next);
+    localStorage.setItem(
+      "workspace:" + account?._id,
+      next ? "finance" : "shared",
+    );
+  }
   const [inbox, setInbox] = useState(false);
   const [box, setBox] = useState<Inbox>();
   const [statementError, setStatementError] = useState(false);
@@ -163,7 +177,15 @@ export default function Tracker({ householdId }: { householdId?: string }) {
     return () => {
       active = false;
     };
-  }, [account, inbox]);
+  }, [account, inbox, finance]);
+  useEffect(() => {
+    if (account && !householdId)
+      Promise.resolve().then(() =>
+        setFinance(
+          localStorage.getItem("workspace:" + account._id) === "finance",
+        ),
+      );
+  }, [account, householdId]);
   const [ledger, setLedger] = useState<Ledger>();
   const [homes, setHomes] = useState<Household[]>([]);
   const [dark, setDark] = useState(false);
@@ -360,7 +382,22 @@ export default function Tracker({ householdId }: { householdId?: string }) {
       {dark ? <Sun /> : <Moon />}
     </button>
   );
-  const brand = (
+  const brand = account ? (
+    <label className="brand workspace">
+      <i />
+      <span>
+        Hearth
+        <select
+          aria-label="Workspace"
+          value={finance ? "finance" : "shared"}
+          onChange={(e) => workspace(e.target.value === "finance")}
+        >
+          <option value="shared">Shared expenses</option>
+          <option value="finance">Finances</option>
+        </select>
+      </span>
+    </label>
+  ) : (
     <Link className="brand" href="/">
       <i />
       Hearth
@@ -714,6 +751,53 @@ export default function Tracker({ householdId }: { householdId?: string }) {
       </div>
     </section>
   );
+  if (finance && account)
+    return (
+      <div className="app" data-dark={dark}>
+        <div className="top">
+          <div className="bar">
+            {brand}
+            {theme}
+            <AccountButton member={account} />
+          </div>
+        </div>
+        <main>
+          {warning}
+          {box ? (
+            <Finances
+              viewExpense={(id) => {
+                const entry = expenses.find((e) => e._id === id);
+                if (entry) {
+                  workspace(false);
+                  browse("", entry.expenseDate.slice(0, 7));
+                  show({ type: "expense", entry });
+                }
+              }}
+              {...{
+                box,
+                setBox,
+                people,
+                expenses,
+                schedules,
+                categories,
+                refresh,
+                focusRow,
+              }}
+              member={account}
+              mine={defaults[account._id]}
+              solo={people.length === 1}
+            />
+          ) : statementError ? (
+            <p>
+              Couldn’t load accounts.{" "}
+              <button onClick={() => location.reload()}>Reload</button>
+            </p>
+          ) : (
+            <p>Loading finances…</p>
+          )}
+        </main>
+      </div>
+    );
   return (
     <div className="app" data-dark={dark}>
       <div className="top">
@@ -1212,7 +1296,13 @@ export default function Tracker({ householdId }: { householdId?: string }) {
             >
               {!!linkedRows?.length && (
                 <div className="csvPreview">
-                  <StatementHeading />
+                  <StatementHeading
+                    shared={linkedRows.some(
+                      (r) =>
+                        box?.accounts.find((a) => a.id === r.account)
+                          ?.visibility === "Shared",
+                    )}
+                  />
                   {linkedRows.map((row) => (
                     <div key={row.id}>
                       {row.merchant} · {money(Math.abs(row.cents))}
@@ -1225,6 +1315,13 @@ export default function Tracker({ householdId }: { householdId?: string }) {
                           row.shared !== Math.abs(row.cents) &&
                           " · Shared " + money(row.shared)}
                       </small>
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={() => workspace(true, row.id)}
+                      >
+                        View in Finances <ArrowRight />
+                      </button>
                     </div>
                   ))}
                 </div>

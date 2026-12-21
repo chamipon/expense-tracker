@@ -275,6 +275,52 @@ async function run() {
     await change({ removeAccount: originalAccount });
     assert.ok(box.rows.every((row) => row.account !== originalAccount));
     assert.equal((await a(deleteUrl, {}, "DELETE")).status, 404);
+    const finance = (cmd) => change({finance:cmd});
+    const shared = async () => (await b(url+"?shared=1")).json();
+    const settings = {id:"",name:"Personal",type:"Credit card",visibility:"Private"};
+    await finance({settings});
+    settings.id=box.accounts[0].id;
+    await change({account:{...settings,mapping},lines:[lines[0]]});
+    const mixed=box.rows.at(-1);
+    const transaction = {id:mixed.id,account:settings.id,...lines[0],kind:"Expense",allocations:[
+      {category:"Food",cents:8000},{category:"Games",cents:12000}
+    ]};
+    const invalid = async (cmd) => assert.equal((await a(url,{revision:box.revision,finance:cmd},"POST")).status,400);
+    await invalid({transaction:{...transaction,allocations:transaction.allocations.slice(0,1)}});
+    await finance({transaction});
+    await change({decisions:[{...share,id:mixed.id,shared:8000}]});
+    assert.equal((await ledger())[0].amountCents,8000);
+    assert.equal(box.rows.at(-1).cents,20000);
+    assert.deepEqual(await shared(),[]);
+    settings.visibility="Shared totals";
+    await finance({settings});
+    const totals=await shared();
+    assert.deepEqual(totals,[{id:settings.id,owner:h.members[0].userId,name:"Personal",type:"Credit card",months:{"2026-04":{income:0,spending:20000,credits:0}}}]);
+    settings.visibility="Shared";
+    await finance({settings});
+    assert.deepEqual((await shared())[0].rows,[{...lines[0],kind:"Expense",allocations:transaction.allocations}]);
+    assert.equal((await b(url,{revision:0,finance:{settings}},"POST")).status,400);
+    await change({account:{id:settings.id,name:"Personal",mapping},lines:[{...lines[2],cents:-20000}]});
+    assert.equal((await shared())[0].rows.length,2);
+    const creditRow=box.rows.at(-1);
+    await finance({settings:{id:"",name:"Savings",type:"Savings",visibility:"Private"}});
+    const savings=box.accounts[0].id;
+    const salary={account:savings,date:"2026-04-02",merchant:"Payroll",kind:"Income",cents:-50000,allocations:[{category:"Employment",cents:50000}]};
+    await finance({transaction:salary,remember:true});
+    await change({account:{id:savings,name:"Savings",mapping},lines:[{...salary,date:"2026-04-10"},lines[0]]});
+    assert.equal(box.rows.at(-2).kind,"Income");
+    assert.equal(box.rows.at(-2).allocations[0].category,"Employment");
+    const outgoing=box.rows.at(-1);
+    await invalid({pair:mixed.id,other:creditRow.id});
+    await finance({pair:outgoing.id,other:creditRow.id});
+    assert.equal(box.rows.at(-1).counterpart,creditRow.id);
+    assert.equal((await shared())[0].months["2026-04"].credits,0);
+    assert.ok(!JSON.stringify(await shared()).includes(outgoing.id));
+    await finance({unpair:outgoing.id});
+    assert.equal(box.rows.at(-1).counterpart,undefined);
+    await finance({settings:{...settings,visibility:"Private"}});
+    assert.deepEqual(await shared(),[]);
+    console.log("Finance allocations, partial splits, privacy, rules and transfers passed");
     console.log(
       "Statement privacy, overlap detection, atomic approvals, exclusions, links and refunds passed",
     );

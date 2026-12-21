@@ -1946,3 +1946,87 @@ dialog:has(.uploadCsv) > header {
   color: var(--blue);
   box-shadow: inset 0 0 0 1px var(--blue);
 }
+.bar .workspace {
+  display:flex;
+  align-items:center;
+  flex:none;
+  margin-right:12px;
+  font-size:21px;
+  font-weight:730;
+  line-height:1.1;
+}
+.workspace select {
+  display:block;
+  width:auto;
+  height:24px;
+  border:0;
+  padding:0;
+  font-size:12px;
+  font-weight:600;
+  color:var(--blue);
+  cursor:pointer;
+}
+.finances {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:16px;
+}
+.finances .heading {margin-bottom:0;flex-wrap:wrap}
+.financeActions,.financeScope,.financePart,.financeRow {
+  display:flex;
+  gap:10px;
+  align-items:center;
+}
+.financeScope {justify-content:space-between}
+.financeScope select {max-width:320px}
+.financeScope .monthPager {margin:0;width:100%}
+.financeTotals {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:12px;
+}
+.financeTotals strong {
+  display:block;
+  font-size:clamp(16px,2.6vw,29px);
+  font-variant-numeric:tabular-nums;
+  overflow-wrap:anywhere;
+}
+.financeTotals section:first-child strong {color:var(--expense-credit)}
+.financeTotals section:last-child {background:var(--soft);color:var(--blue)}
+.financeRow {
+  width:100%;
+  justify-content:space-between;
+  text-align:left;
+  padding:15px 4px;
+  border-bottom:1px solid var(--line);
+  border-radius:0;
+  overflow-wrap:anywhere;
+}
+.financeRow > b {flex:none;font-variant-numeric:tabular-nums}
+.financeRow small {display:block;margin-top:3px}
+.financeRow svg {vertical-align:middle;margin-right:5px}
+.financePart {align-items:end}
+.financePart label:first-child {flex:1}
+.financePart label:nth-child(2) {width:30%}
+.financePart button {height:43px;font-size:22px}
+.financeLinks {border-top:1px solid var(--line);padding-top:15px}
+@media (max-width:760px) {
+  .financeScope {flex-direction:column}
+  .financeScope select,.financeScope .monthPager {max-width:none}
+  .financeActions {width:100%;flex-wrap:wrap}
+  .financeActions button {flex:1;padding:10px 6px;font-size:13px}
+  .financeTotals {gap:6px}
+  .financeTotals section {padding:12px 7px;border-radius:12px}
+  .financeTotals strong {font-size:clamp(12px,3.6vw,20px)}
+  .financeRow {font-size:14px}
+  .financeRow > b {max-width:42%}
+}
+@media(max-width:470px), (min-width:761px) and (max-width:890px){
+  .bar .workspace {margin-right:0;gap:0;font-size:18px}
+  .bar .workspace select {font-size:11px}
+  .bar:has(.workspace) .add {font-size:12px;padding:9px 6px}
+}
+@media(max-width:370px){
+  .bar:has(.account) .workspace {font-size:17px}
+  .bar:has(.account) .workspace i,.bar:has(.workspace) .add svg {display:none}
+}

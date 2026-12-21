@@ -150,7 +150,8 @@ export function Statements(props: Inputs) {
         <div>
           <h2>Transaction inbox</h2>
           <small>
-            <ShieldCheck /> Private to {p.member.name}
+            <ShieldCheck /> {p.member.name}’s review queue · Manage sharing in
+            Finances
           </small>
         </div>
         <button className="primary" onClick={() => open("upload")}>
@@ -341,7 +342,7 @@ export function Statements(props: Inputs) {
                 r.state === "pending"
                   ? s.label
                   : r.state === "excluded"
-                    ? "Private · Excluded"
+                    ? "Excluded from splits"
                     : r.state === "refund"
                       ? "Refund applied · " + money(r.shared!)
                       : !e
@@ -435,24 +436,30 @@ export function Statements(props: Inputs) {
                   </small>
                 )
               )}
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={async () => {
-                  if (
-                    await commit({
-                      decisions: [{ action: "undo", id: current.id }],
-                    })
-                  )
-                    open("");
-                }}
-              >
-                {current.state === "refund"
-                  ? "Undo refund"
-                  : current.expense
-                    ? "Unlink expense"
-                    : "Return to inbox"}
-              </button>
+              {current.kind !== "Income" && current.kind !== "Transfer" ? (
+                <button
+                  className="secondary"
+                  disabled={busy}
+                  onClick={async () => {
+                    if (
+                      await commit({
+                        decisions: [{ action: "undo", id: current.id }],
+                      })
+                    )
+                      open("");
+                  }}
+                >
+                  {current.state === "refund"
+                    ? "Undo refund"
+                    : current.expense
+                      ? "Unlink expense"
+                      : "Return to inbox"}
+                </button>
+              ) : (
+                <small>
+                  Change the transaction type in Finances before sharing.
+                </small>
+              )}
             </>
           </div>
         </Modal>
@@ -475,7 +482,7 @@ export function Statements(props: Inputs) {
                         " · " +
                         d.percent +
                         "% yours"
-                      : "Exclude privately"}
+                      : "Exclude from splits"}
                   </small>
                 </div>
               );
@@ -531,9 +538,10 @@ export function Statements(props: Inputs) {
         <Modal title={"Remove " + active.name + "?"} close={close}>
           <div className="stack">
             <p>
-              This permanently removes the account mapping and private
-              transaction history. Shared expenses and merchant rules remain.
-              Future imports will lose this account’s duplicate history.
+              This permanently removes the account, its mapping and all imported
+              and manual transactions from Finances. Shared expenses and
+              merchant rules remain. Future imports will lose this account’s
+              duplicate history.
             </p>
             <button
               disabled={busy}
@@ -542,7 +550,7 @@ export function Statements(props: Inputs) {
                 if (await commit({ removeAccount: account })) open("");
               }}
             >
-              Delete private history
+              Delete account and transactions
             </button>
           </div>
         </Modal>
