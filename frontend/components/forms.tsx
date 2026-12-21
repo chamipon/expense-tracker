@@ -70,7 +70,11 @@ export function Modal({
     </dialog>
   );
 }
-export type Save = (task: () => Promise<unknown>, message: string) => void;
+export type Save = (
+  task: () => Promise<unknown>,
+  message: string,
+  expenseDate?: string,
+) => void;
 export type Common = {
   people: User[];
   home: Household;
@@ -478,6 +482,7 @@ export function Editor({
             : editing
               ? "Expense updated"
               : "Expense added",
+          frequency ? undefined : date,
         );
       }}
     >

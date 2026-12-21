@@ -12,15 +12,18 @@ import { apiRequest } from "@/lib/api";
 import { money } from "@/lib/ledger";
 import type { Inbox, Decision } from "@/lib/imports";
 import { Modal } from "./forms";
+import { MonthPager } from "./month-pager";
 import { Review, recommend, type Props } from "./transaction-review";
 import { Upload, type Commit } from "./upload-csv";
 type Inputs = Omit<Props, "busy" | "commit"> & {
+  month: string;
+  setMonth: (value: string) => void;
   refresh: () => Promise<void>;
   setBox: (b: Inbox) => void;
 };
 
 export function Statements(props: Inputs) {
-  const { box, expenses, setBox, refresh } = props;
+  const { box, expenses, setBox, refresh, month, setMonth } = props;
   const [account, filter] = useState("");
   const [newName, setNewName] = useState("");
   const [view, setView] = useState("Pending");
@@ -30,6 +33,12 @@ export function Statements(props: Inputs) {
   const [message, notify] = useState("");
   const [selected, select] = useState<string[]>([]);
   const [limit, show] = useState(50);
+  function changeMonth(value: string) {
+    setMonth(value);
+    select([]);
+    show(50);
+    notify("");
+  }
   const close = () => {
     if (!busy) open("");
   };
@@ -50,6 +59,14 @@ export function Statements(props: Inputs) {
           return true;
         }
         filter(saved.accounts[0].id);
+        const added = saved.rows.slice(box.rows.length);
+        const pending = added.filter((r) => r.state === "pending");
+        const latest = (pending.length ? pending : added)
+          .map((r) => r.date.slice(0, 7))
+          .sort()
+          .at(-1);
+        if (latest) changeMonth(latest);
+        show(50);
         setView("Pending");
         search("");
         notify(
@@ -84,7 +101,18 @@ export function Statements(props: Inputs) {
       r.expense && r.state !== "refund" ? [r.expense] : [],
     ),
   );
-  const all = box.rows.filter((r) => !account || r.account === account);
+  const history = box.rows.filter((r) => !account || r.account === account);
+  const counts = new Map<string, number>();
+  for (const row of history) {
+    if (row.state !== "pending") continue;
+    const key = row.date.slice(0, 7);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const otherMonth = [...counts.keys()]
+    .sort()
+    .reverse()
+    .find((key) => key !== month);
+  const all = history.filter((r) => r.date.startsWith(month));
   const pending = all.filter((r) => r.state === "pending");
   const rows = (
     view === "Pending"
@@ -141,6 +169,14 @@ export function Statements(props: Inputs) {
         </div>
       ) : (
         <>
+          {view !== "Rules" && (
+            <MonthPager
+              value={month}
+              dates={history.map((r) => r.date)}
+              pending={counts}
+              onChange={changeMonth}
+            />
+          )}
           <div className="inboxTools">
             <select
               aria-label="Filter account"
@@ -282,9 +318,21 @@ export function Statements(props: Inputs) {
                 <Tray />
                 <b>
                   {view === "Pending" && !query
-                    ? "All caught up"
+                    ? "No pending transactions this month"
                     : "No matching transactions"}
                 </b>
+                {view === "Pending" && !query && otherMonth && (
+                  <button
+                    className="link"
+                    onClick={() => changeMonth(otherMonth)}
+                  >
+                    Review pending transactions in{" "}
+                    {new Date(otherMonth + "-01T12:00").toLocaleDateString(
+                      "en-CA",
+                      { month: "long", year: "numeric" },
+                    )}
+                  </button>
+                )}
               </div>
             )}
             {visible.map(({ r, s }) => {

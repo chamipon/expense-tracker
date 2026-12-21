@@ -1,6 +1,7 @@
 "use client";
 import type { Schedule } from "@/lib/api/types";
 import { Statements } from "./statements";
+import { MonthPager } from "./month-pager";
 import { SpendingTrend, PaymentsReport } from "./reports";
 import type { Inbox } from "@/lib/imports";
 import { AlertBanner, AlertBell, Alerts } from "./alerts";
@@ -176,6 +177,7 @@ export default function Tracker({ householdId }: { householdId?: string }) {
   const [filter, setFilter] = useState("");
   const [by, setBy] = useState("");
   const [period, setPeriod] = useState("");
+  const [inboxMonth, setInboxMonth] = useState("");
   const [local, setLocal] = useState(false);
   const refresh = useCallback(
     async (signal?: AbortSignal) => {
@@ -315,7 +317,7 @@ export default function Tracker({ householdId }: { householdId?: string }) {
       return () => clearTimeout(t);
     }
   }, [notice]);
-  const save: Save = async (task, message) => {
+  const save: Save = async (task, message, expenseDate) => {
     if (busy) return;
     setBusy(true);
     setError("");
@@ -327,7 +329,7 @@ export default function Tracker({ householdId }: { householdId?: string }) {
         setQuery("");
         setFilter("");
         setBy("");
-        setPeriod("");
+        if (expenseDate) setPeriod(expenseDate.slice(0, 7));
       }
       try {
         await refresh();
@@ -461,7 +463,13 @@ export default function Tracker({ householdId }: { householdId?: string }) {
   const gradient = stops.join(",");
   const person = (id: string) =>
     people.find((p) => p._id === id)?.name || "Unknown";
-  function browse(category = "", date = "", payer = "") {
+  const expenseMonth = period || month;
+  const filtered = page === 1 && !!(filter || by || query.trim());
+  function browse(
+    category = "",
+    date = page === 0 ? month : expenseMonth,
+    payer = "",
+  ) {
     setInbox(false);
     setFilter(category);
     setPeriod(date);
@@ -476,7 +484,7 @@ export default function Tracker({ householdId }: { householdId?: string }) {
           (e) =>
             (!filter || filter === (e.category || "Other")) &&
             (!by || e.payments.some((p) => p.userId === by)) &&
-            e.expenseDate.startsWith(period) &&
+            e.expenseDate.startsWith(expenseMonth) &&
             [e.description, e.notes, e.category]
               .join(" ")
               .toLowerCase()
@@ -499,53 +507,58 @@ export default function Tracker({ householdId }: { householdId?: string }) {
           </button>
         </header>
       ) : (
-        <div className="filters">
-          <label>
-            <Search />
-            <input
-              type="search"
-              placeholder="Search expenses"
-              aria-label="Search expenses"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </label>
-          <select
-            aria-label="Category filter"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          >
-            <option value="">All categories</option>
-            {categories.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
-          <select
-            aria-label="Payer filter"
-            value={by}
-            onChange={(e) => setBy(e.target.value)}
-          >
-            <option value="">All payers</option>
-            {people.map((p) => (
-              <option key={p._id} value={p._id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-          <input
-            aria-label="Month filter"
-            type="month"
-            value={period}
-            onChange={(e) => setPeriod(e.target.value)}
+        <>
+          <MonthPager
+            value={expenseMonth}
+            dates={expenses.map((e) => e.expenseDate)}
+            onChange={setPeriod}
           />
-          <button className="link" onClick={() => browse()}>
-            Clear
-          </button>
-        </div>
+          <div className="filters">
+            <label>
+              <Search />
+              <input
+                type="search"
+                placeholder="Search expenses"
+                aria-label="Search expenses"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </label>
+            <select
+              aria-label="Category filter"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            >
+              <option value="">All categories</option>
+              {categories.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+            <select
+              aria-label="Payer filter"
+              value={by}
+              onChange={(e) => setBy(e.target.value)}
+            >
+              <option value="">All payers</option>
+              {people.map((p) => (
+                <option key={p._id} value={p._id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </>
       )}
       {page === 1 && (
         <div className="line tally">
-          <small>{shown.length} expenses</small>
+          <small>
+            {shown.length} {shown.length === 1 ? "expense" : "expenses"}
+          </small>
+          {filtered && shown.length > 0 && (
+            <button className="link" onClick={() => browse()}>
+              Clear filters
+            </button>
+          )}
           <b>{money(sum(shown))}</b>
         </div>
       )}
@@ -618,18 +631,12 @@ export default function Tracker({ householdId }: { householdId?: string }) {
       {!shown.length && (
         <div className="empty">
           <ReceiptText />
-          <b>
-            {page === 0 ? "No expenses this month" : "No matching expenses"}
-          </b>
+          <b>{filtered ? "No matching expenses" : "No expenses this month"}</b>
           <button
             className="link"
-            onClick={() =>
-              page === 1 && expenses.length
-                ? browse()
-                : show({ type: "expense" })
-            }
+            onClick={() => (filtered ? browse() : show({ type: "expense" }))}
           >
-            {page === 1 && expenses.length ? "Clear filters" : "Add an expense"}
+            {filtered ? "Clear filters" : "Add an expense"}
           </button>
         </div>
       )}
@@ -844,7 +851,13 @@ export default function Tracker({ householdId }: { householdId?: string }) {
             <button aria-pressed={!inbox} onClick={() => setInbox(false)}>
               Household expenses
             </button>
-            <button aria-pressed={inbox} onClick={() => setInbox(true)}>
+            <button
+              aria-pressed={inbox}
+              onClick={() => {
+                setInboxMonth(inboxMonth || expenseMonth);
+                setInbox(true);
+              }}
+            >
               Import CSV & inbox{" "}
               {box?.rows.some((r) => r.state === "pending")
                 ? "(" +
@@ -858,6 +871,8 @@ export default function Tracker({ householdId }: { householdId?: string }) {
           (account && inbox ? (
             box ? (
               <Statements
+                month={inboxMonth || expenseMonth}
+                setMonth={setInboxMonth}
                 box={box}
                 setBox={setBox}
                 member={account}

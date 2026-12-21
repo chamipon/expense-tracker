@@ -647,9 +647,32 @@ select {
   color: var(--ink);
   overflow-wrap: anywhere;
 }
+.monthPager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 auto 16px;
+  max-width: 360px;
+  background: var(--soft);
+  border-radius: 12px;
+}
+.monthPager button {
+  flex: 0 0 40px;
+  height: 44px;
+  color: var(--blue);
+}
+.monthPager select {
+  min-width: 0;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 600;
+  background: var(--soft);
+  border: 0;
+  padding-inline: 0;
+}
 .filters {
   display: grid;
-  grid-template-columns: 2fr 1fr 1fr 1.25fr auto;
+  grid-template-columns: 2fr 1fr 1fr;
 }
 .filters label,
 .suggest {

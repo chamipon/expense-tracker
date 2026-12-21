@@ -55,6 +55,14 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     await april.click();
     assert.equal(await page.getByLabel("Month filter").inputValue(), "2026-04");
     assert.equal(await page.getByLabel("Category filter").inputValue(), "Gift");
+    const month = page.getByLabel("Month filter");
+    await button("Previous month").click();
+    assert.equal(await month.inputValue(), "2026-03");
+    assert.equal(await page.locator("button.record").count(), 0);
+    await button("Clear filters").click();
+    assert.equal(await page.locator("button.record").count(), 1);
+    await button("Next month").click();
+    assert.equal(await page.locator("button.record").count(), 2);
     await page.reload();
     await button("Expenses").click();
     await button("Add expense").click();
@@ -120,7 +128,7 @@ module.exports = async function verifyDialog(base, token, otherToken) {
         "Date,Description,Amount\n" +
           Array.from(
             { length: 10 },
-            (_, i) => "2026-03-10,Sobeys #" + i + ",-8.45",
+            (_, i) => (i ? "2026-03-10" : "2026-02-28") + ",Sobeys #" + i + ",-8.45",
           ).join("\n"),
       ),
     };
@@ -134,6 +142,21 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     await dialog.getByText("Sobeys #9").waitFor();
     await button("Import 10 transactions").click();
     await dialog.waitFor({ state: "hidden" });
+    assert.equal(await month.inputValue(), "2026-03");
+    const transactions = page.locator(".inspectRow");
+    assert.equal(await transactions.count(), 9);
+    await page.getByLabel("Select Sobeys #1", { exact: true }).check();
+    await button("Previous month").click();
+    assert.equal(await transactions.count(), 1);
+    assert.match(await transactions.innerText(), /Sobeys #0/);
+    assert.equal(await button("Exclude 1").count(), 0);
+    await month.selectOption("2026-03");
+    assert.equal(await page.getByRole("checkbox", { checked: true }).count(), 0);
+    await button("Next month").click();
+    assert.equal(await transactions.count(), 0);
+    await button(/Review pending transactions in March/).click();
+    assert.equal(await transactions.count(), 9);
+    console.log("Monthly expenses, inbox paging and selection isolation passed");
     await button("Rename account").click();
     await dialog.getByLabel("Account name").fill("Renamed Visa");
     await button("Save name").click();
@@ -159,6 +182,7 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     await button("Back").click();
     await button("Cancel").click();
     await button("Household expenses").click();
+    assert.equal(await month.inputValue(), "2026-04");
     const purchase = page
       .locator("button.record")
       .filter({ hasText: "Groceries" });
@@ -168,6 +192,7 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     await other.context().addCookies([
       { name: "authjs.session-token", value: otherToken, url: base },
     ]);
+    await other.clock.setFixedTime(new Date("2026-04-15T12:00:00Z"));
     await other.goto(base);
     await other.getByRole("button", { name: "Expenses", exact: true }).click();
     await other.locator(".record .lucide-gift").waitFor();
