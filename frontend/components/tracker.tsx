@@ -479,6 +479,17 @@ export default function Tracker({ householdId }: { householdId?: string }) {
         const i = categories.indexOf(e.category || "Other");
         const Icon = icons[i] || Tag;
         const multi = e.payments.length > 1;
+        const memberId = account?._id;
+        const paid = e.payments.reduce(
+          (total, payment) =>
+            total + (payment.userId === memberId ? payment.amountCents : 0),
+          0,
+        );
+        const share = e.shares.reduce(
+          (total, item) => total + (item.userId === memberId ? item.owedCents : 0),
+          0,
+        );
+        const net = paid - share;
         return (
           <div className="row" key={e._id}>
             <button
@@ -502,8 +513,11 @@ export default function Tracker({ householdId }: { householdId?: string }) {
                   {reconciled.get(e._id) === e.amountCents && (
                     <CheckCircle2
                       className="repeatIcon"
-                      aria-label="Reconciled"
-                    />
+                      role="img"
+                      aria-label="Matched to a statement transaction"
+                    >
+                      <title>Matched to a statement transaction</title>
+                    </CheckCircle2>
                   )}
                 </b>
                 <small>
@@ -511,7 +525,18 @@ export default function Tracker({ householdId }: { householdId?: string }) {
                 </small>
               </span>
               <span className="price">
-                <b>{money(e.amountCents)}</b>
+                <b
+                  className={
+                    net > 0 ? "expense-credit" : net < 0 ? "expense-debit" : undefined
+                  }
+                >
+                  {money(e.amountCents)}
+                </b>
+                {net !== 0 && (
+                  <small>
+                    {net > 0 ? "You’re owed" : "You owe"} {money(Math.abs(net))}
+                  </small>
+                )}
                 <small>
                   Paid by {e.payments.map((p) => person(p.userId)).join(", ")}
                 </small>

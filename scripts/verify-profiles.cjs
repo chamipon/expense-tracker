@@ -262,7 +262,12 @@ async function run() {
         salt: "authjs.session-token",
         token: { sub: "111", name: "Alex Renamed" },
       });
-      await require("./verify-import-dialog.cjs")(base, token);
+      const otherToken = await encode({
+        secret,
+        salt: "authjs.session-token",
+        token: { sub: "222", name: "Sam Smith" },
+      });
+      await require("./verify-import-dialog.cjs")(base, token, otherToken);
     } else {
       assert.equal((await a(deleteUrl, undefined, "DELETE")).status, 204);
     }

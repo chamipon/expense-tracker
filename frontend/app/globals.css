@@ -94,6 +94,8 @@ p {
   --line: #e3e8ef;
   --primary: #235de0;
   --blue: #235de0;
+  --expense-credit: #167047;
+  --expense-debit: #ad303d;
   --soft: #edf3ff;
   min-height: 100dvh;
   background: var(--bg);
@@ -109,6 +111,14 @@ p {
   --muted: #a3b2cc;
   --soft: #263955;
   --blue: #90baff;
+  --expense-credit: #83cca6;
+  --expense-debit: #f4a0a6;
+}
+.expense-credit {
+  color: var(--expense-credit);
+}
+.expense-debit {
+  color: var(--expense-debit);
 }
 .top {
   background: var(--card);

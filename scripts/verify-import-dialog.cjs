@@ -1,7 +1,7 @@
 // Optional UI regression test for the disposable database in verify-profiles.cjs.
 const assert = require("node:assert/strict");
 const { chromium } = require("playwright");
-module.exports = async function verifyDialog(base, token) {
+module.exports = async function verifyDialog(base, token, otherToken) {
   const browser = await chromium.launch({
     channel: process.env.TEST_BROWSER || undefined,
   });
@@ -90,6 +90,18 @@ module.exports = async function verifyDialog(base, token) {
     const purchase = page
       .locator("button.record")
       .filter({ hasText: "Groceries" });
+    assert.match(await purchase.locator(".expense-credit").innerText(), /140\.00/);
+    assert.match(await purchase.innerText(), /You’re owed.*70\.00/);
+    const other = await browser.newPage();
+    await other.context().addCookies([
+      { name: "authjs.session-token", value: otherToken, url: base },
+    ]);
+    await other.goto(base);
+    await other.getByRole("button", { name: "Expenses", exact: true }).click();
+    const otherPurchase = other.locator("button.record").filter({ hasText: "Groceries" });
+    assert.match(await otherPurchase.locator(".expense-debit").innerText(), /140\.00/);
+    assert.match(await otherPurchase.innerText(), /You owe.*70\.00/);
+    await other.close();
     await purchase.click();
     await button("Delete").click();
     const deleted = page.waitForResponse(
