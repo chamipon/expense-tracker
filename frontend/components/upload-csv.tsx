@@ -6,14 +6,14 @@ import {
   LockKeyhole,
   UploadCloud,
 } from "lucide-react";
-import { money } from "@/lib/ledger";
+import { money, today } from "@/lib/ledger";
+import { apiRequest } from "@/lib/api";
 import { classify } from "@/lib/finance";
 import {
   guess,
   accountTypes,
   mapped,
   privateLabel,
-  unseen,
   ruleFor,
   type Inbox,
   type Mapping,
@@ -82,10 +82,9 @@ export function Upload({
     }
   }, [raw, map]);
   const { labels, lines, invalid, issue } = result;
-  const fresh = useMemo(
-    () => unseen(lines, box.rows, account),
-    [lines, box.rows, account],
-  );
+  const [indices, setIndices] = useState<number[]>([]);
+  const [checking, setChecking] = useState(false);
+  const fresh = indices.map((i) => lines[i]).filter(Boolean);
   const signature = map.header ? labels.map(privateLabel) : [];
   const different =
     !!saved?.mapping &&
@@ -187,6 +186,7 @@ export function Upload({
       ? "No usable transactions found. Check the date format, amounts and file settings."
       : "");
   const disabled =
+    checking ||
     busy ||
     reading ||
     (step === 0
@@ -203,6 +203,39 @@ export function Upload({
           e.preventDefault();
           if (disabled) return;
           if (step < 2) {
+            if (next === 2) {
+              setChecking(true);
+              try {
+                setIndices(
+                  await apiRequest<number[]>(
+                    "/statements?preview=1&month=" +
+                      (box.month || today().slice(0, 7)),
+                    {
+                      method: "POST",
+                      json: {
+                        revision: box.revision,
+                        account: {
+                          id: account,
+                          name: name.trim(),
+                          type: saved?.type ?? type,
+                          mapping: { ...map, labels: signature },
+                        },
+                        lines,
+                      },
+                    },
+                  ),
+                );
+              } catch (e) {
+                window.alert(
+                  e instanceof Error
+                    ? e.message
+                    : "Could not check for duplicates.",
+                );
+                return;
+              } finally {
+                setChecking(false);
+              }
+            }
             setStep(next);
             return;
           }

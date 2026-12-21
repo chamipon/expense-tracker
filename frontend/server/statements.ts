@@ -1,3 +1,5 @@
+import { collections, store } from "./finance-store";
+import { page, related, sharedAccounts } from "./finance-queries";
 import mongoose from "mongoose";
 import { randomUUID } from "node:crypto";
 import { connect } from "@server/db/hosted";
@@ -6,20 +8,13 @@ import Household from "@server/models/household";
 import Expense from "@server/models/expense";
 import { afterChange } from "@server/alerts";
 import { sharesFor } from "@/lib/ledger";
-import {
-  classify,
-  kindOf,
-  total,
-  matches,
-  type SharedAccount,
-} from "@/lib/finance";
+import { classify, kindOf, matches, type SharedAccount } from "@/lib/finance";
 import {
   accountTypes,
   visibility,
   type FinanceChange,
   type Row,
   day,
-  empty,
   privateLabel,
   merchantKey,
   unseen,
@@ -104,42 +99,6 @@ function saveRule(box: Inbox, r: Rule) {
   ];
 }
 
-// Explicit projection prevents exposing import mappings, links, or private accounts.
-function sharedAccounts(box: Inbox, owner: string): SharedAccount[] {
-  return box.accounts
-    .filter(
-      (a) => a.visibility === "Shared" || a.visibility === "Shared totals",
-    )
-    .map((a) => {
-      const rows = box.rows.filter((r) => r.account === a.id);
-      const months: Record<string, ReturnType<typeof total>> = {};
-      for (const row of rows) {
-        const key = row.date.slice(0, 7);
-        const sum = (months[key] ??= { income: 0, spending: 0, credits: 0 });
-        const t = total([row]);
-        sum.income += t.income;
-        sum.spending += t.spending;
-        sum.credits += t.credits;
-      }
-      return {
-        owner,
-        id: a.id,
-        name: a.name,
-        type: a.type ?? "Chequing",
-        months,
-        rows:
-          a.visibility === "Shared"
-            ? rows.map((r) => ({
-                date: r.date,
-                merchant: r.merchant,
-                cents: r.cents,
-                kind: kindOf(r),
-                allocations: r.allocations,
-              }))
-            : undefined,
-      };
-    });
-}
 function financeChange(box: Inbox, cmd: FinanceChange) {
   const find = (id: string) => {
     const row = box.rows.find((r) => r.id === id);
@@ -291,313 +250,371 @@ export async function statements(subject: string, request: Request) {
       "members.userId": user._id,
     }).lean();
     if (!home) return new Response(null, { status: 403 });
-    const collection =
-      mongoose.connection.db!.collection<Inbox>("statement_inboxes");
-    const filter = { _id: user._id };
-    const read = async (session?: mongoose.ClientSession): Promise<Inbox> =>
-      (await collection.findOne(filter, { projection: { _id: 0 }, session })) ??
-      structuredClone(empty);
+    const db = mongoose.connection.db!;
+    const params = new URL(request.url).searchParams;
+    const month = params.get("month") ?? "";
+    check(!month || /^\d{4}-(0[1-9]|1[0-2])$/.test(month), "Invalid month.");
+    const state = await collections(db).state.findOne(
+      { owner },
+      { projection: { _id: 1 } },
+    );
     if (
-      request.method === "GET" &&
-      new URL(request.url).searchParams.has("shared")
-    ) {
-      const others = home.members.filter((m) => String(m.userId) !== owner);
-      const accounts = await Promise.all(
-        others.map(async (m) => {
-          const box = await collection.findOne({ _id: m.userId });
-          return box ? sharedAccounts(box, String(m.userId)) : [];
-        }),
+      !state &&
+      (await db
+        .collection("statement_inboxes")
+        .findOne({ _id: user._id }, { projection: { _id: 1 } }))
+    )
+      return Response.json(
+        { message: "Your transactions are being migrated. Reload shortly." },
+        { status: 503 },
       );
-      return Response.json(accounts.flat(), {
-        headers: { "Cache-Control": "private, no-store" },
-      });
-    }
-    if (request.method === "GET")
-      return Response.json(await read(), {
-        headers: { "Cache-Control": "private, no-store" },
-      });
-    if (request.method !== "POST") return new Response(null, { status: 405 });
-    check(request.headers.get("content-type")?.startsWith("application/json"));
-    const cmd: Change & { revision: number } = await request.json();
-    check(cmd && Number.isInteger(cmd.revision));
     const session = await mongoose.startSession();
-    let changed = false;
     try {
-      const next = await session.withTransaction(async () => {
-        const box = await read(session);
-        check(
-          cmd.revision === box.revision,
-          "Your inbox changed. Reload before continuing.",
+      const api = store(db, owner, session);
+      if (request.method === "GET") {
+        const result = await session.withTransaction(
+          async () => {
+            if (params.has("shared")) {
+              const accounts: SharedAccount[] = [];
+              for (const m of home.members) {
+                if (String(m.userId) !== owner)
+                  accounts.push(
+                    ...(await sharedAccounts(
+                      db,
+                      String(m.userId),
+                      session,
+                      month,
+                    )),
+                  );
+              }
+              return accounts;
+            }
+            if (params.has("related"))
+              return related(db, owner, session, params.get("related")!);
+            return page(db, owner, session, month, params.get("expense"));
+          },
+          { readConcern: { level: "snapshot" } },
         );
-        if ("finance" in cmd) financeChange(box, cmd.finance);
-        else if ("account" in cmd) {
-          const name = text(cmd.account.name, 60);
+        return Response.json(result, {
+          headers: { "Cache-Control": "private, no-store" },
+        });
+      }
+      if (request.method !== "POST") return new Response(null, { status: 405 });
+      check(
+        request.headers.get("content-type")?.startsWith("application/json"),
+      );
+      const cmd: Change & { revision: number } = await request.json();
+      check(cmd && Number.isInteger(cmd.revision));
+      check(month, "Reload Hearth for the updated finance workspace.");
+      check(
+        !params.has("preview") || ("account" in cmd && !("finance" in cmd)),
+      );
+      let changed = false;
+      const next = await session.withTransaction(
+        async () => {
+          changed = false;
+          const box = await api.metadata();
           check(
-            privateLabel(name) === name,
-            "Leave account numbers out of the name.",
+            cmd.revision === box.revision,
+            "Your inbox changed. Reload before continuing.",
           );
-          check(!/\d{8,}/.test(name), "Leave account numbers out of the name.");
-          const id = cmd.account.id ? text(cmd.account.id, 50) : randomUUID();
-          check(!cmd.account.id || box.accounts.some((a) => a.id === id));
-          check(
-            !box.accounts.some(
-              (a) => a.name.toLowerCase() === name.toLowerCase() && a.id !== id,
-            ),
-            "Choose the existing account or a different name.",
-          );
-          const prior = box.accounts.find((a) => a.id === id);
-          check(cmd.account.mapping || (prior && cmd.lines?.length === 0));
-          const type = prior?.type ?? cmd.account.type ?? "Chequing";
-          check(accountTypes.includes(type));
-          box.accounts = [
-            {
-              ...prior,
-              id,
-              name,
-              type,
-              mapping: cmd.account.mapping
-                ? mapping(cmd.account.mapping)
-                : prior?.mapping,
-            },
-            ...box.accounts.filter((a) => a.id !== id),
-          ];
-          check(Array.isArray(cmd.lines) && cmd.lines.length <= 3000);
-          const lines = cmd.lines.map((l) => {
+          box.rows = await api.affected(cmd);
+          const before = structuredClone(box);
+          if ("finance" in cmd) financeChange(box, cmd.finance);
+          else if ("account" in cmd) {
+            const name = text(cmd.account.name, 60);
             check(
-              typeof l.date === "string" &&
-                l.date &&
-                day(l.date, "ymd") === l.date &&
-                Number.isSafeInteger(l.cents) &&
-                l.cents &&
-                Math.abs(l.cents) <= 99999999999,
+              privateLabel(name) === name,
+              "Leave account numbers out of the name.",
             );
-            return {
-              date: l.date,
-              merchant: privateLabel(text(l.merchant)),
-              cents: l.cents,
-            };
-          });
-          for (const line of unseen(lines, box.rows, id)) {
-            const exclude = ruleFor(line, box.rules)?.action === "exclude";
-            const rule = classify(line, box);
-            box.rows.push({
-              ...line,
-              ...(rule
-                ? {
-                    kind: rule.kind,
-                    allocations: [
-                      { category: rule.category, cents: Math.abs(line.cents) },
-                    ],
-                  }
-                : {}),
-              id: randomUUID(),
-              account: id,
-              state:
-                exclude || rule?.kind === "Income" ? "excluded" : "pending",
+            check(
+              !/\d{8,}/.test(name),
+              "Leave account numbers out of the name.",
+            );
+            const id = cmd.account.id ? text(cmd.account.id, 50) : randomUUID();
+            check(!cmd.account.id || box.accounts.some((a) => a.id === id));
+            check(
+              !box.accounts.some(
+                (a) =>
+                  a.name.toLowerCase() === name.toLowerCase() && a.id !== id,
+              ),
+              "Choose the existing account or a different name.",
+            );
+            const prior = box.accounts.find((a) => a.id === id);
+            check(cmd.account.mapping || (prior && cmd.lines?.length === 0));
+            const type = prior?.type ?? cmd.account.type ?? "Chequing";
+            check(accountTypes.includes(type));
+            box.accounts = [
+              {
+                ...prior,
+                id,
+                name,
+                type,
+                mapping: cmd.account.mapping
+                  ? mapping(cmd.account.mapping)
+                  : prior?.mapping,
+              },
+              ...box.accounts.filter((a) => a.id !== id),
+            ];
+            check(Array.isArray(cmd.lines) && cmd.lines.length <= 3000);
+            const lines = cmd.lines.map((l) => {
+              check(
+                typeof l.date === "string" &&
+                  l.date &&
+                  day(l.date, "ymd") === l.date &&
+                  Number.isSafeInteger(l.cents) &&
+                  l.cents &&
+                  Math.abs(l.cents) <= 99999999999,
+              );
+              return {
+                date: l.date,
+                merchant: privateLabel(text(l.merchant)),
+                cents: l.cents,
+              };
             });
-          }
-        } else if ("removeAccount" in cmd) {
-          check(
-            !box.rows.some(
-              (r) => r.account === cmd.removeAccount && r.counterpart,
-            ),
-            "Unpair transfers before deleting this account.",
-          );
-          box.accounts = box.accounts.filter((a) => a.id !== cmd.removeAccount);
-          box.rows = box.rows.filter((r) => r.account !== cmd.removeAccount);
-        } else if ("removeRule" in cmd) {
-          box.rules = box.rules.filter((r) => r.match !== cmd.removeRule);
-        } else {
-          check(Array.isArray(cmd.decisions) && cmd.decisions.length <= 30);
-          if (cmd.rule) saveRule(box, cmd.rule);
-          for (const d of cmd.decisions) {
-            const row = box.rows.find((r) => r.id === d.id);
-            check(row, "Transaction not found.");
-            if (d.action === "undo") {
+            const fresh = unseen(lines, box.rows, id);
+            if (params.has("preview")) {
+              const keep = new Set(fresh);
+              return lines.flatMap((l, i) => (keep.has(l) ? [i] : []));
+            }
+            for (const line of fresh) {
+              const exclude = ruleFor(line, box.rules)?.action === "exclude";
+              const rule = classify(line, box);
+              box.rows.push({
+                ...line,
+                ...(rule
+                  ? {
+                      kind: rule.kind,
+                      allocations: [
+                        {
+                          category: rule.category,
+                          cents: Math.abs(line.cents),
+                        },
+                      ],
+                    }
+                  : {}),
+                id: randomUUID(),
+                account: id,
+                state:
+                  exclude || rule?.kind === "Income" ? "excluded" : "pending",
+              });
+            }
+          } else if ("removeAccount" in cmd) {
+            check(
+              !box.rows.some(
+                (r) => r.account === cmd.removeAccount && r.counterpart,
+              ),
+              "Unpair transfers before deleting this account.",
+            );
+            box.accounts = box.accounts.filter(
+              (a) => a.id !== cmd.removeAccount,
+            );
+            box.rows = box.rows.filter((r) => r.account !== cmd.removeAccount);
+          } else if ("removeRule" in cmd) {
+            box.rules = box.rules.filter((r) => r.match !== cmd.removeRule);
+          } else {
+            check(Array.isArray(cmd.decisions) && cmd.decisions.length <= 30);
+            if (cmd.rule) saveRule(box, cmd.rule);
+            for (const d of cmd.decisions) {
+              const row = box.rows.find((r) => r.id === d.id);
+              check(row, "Transaction not found.");
+              if (d.action === "undo") {
+                check(
+                  !row.counterpart &&
+                    row.kind !== "Income" &&
+                    row.kind !== "Transfer",
+                  "Change the transaction type in Finances first.",
+                );
+                if (row.state === "refund") {
+                  const e = await Expense.findOne({
+                    _id: row.expense,
+                    householdId: home._id,
+                    version: row.version,
+                  }).session(session);
+                  check(
+                    e &&
+                      row.original &&
+                      row.shared &&
+                      String(e.payments[0]?.userId) === owner &&
+                      (e.isDeleted
+                        ? row.original === row.shared
+                        : e.amountCents + row.shared === row.original),
+                    "The purchase changed. Undo newer refunds first or review the expense.",
+                  );
+                  if (e.isDeleted) {
+                    e.isDeleted = false;
+                    e.deletedAt = undefined;
+                    e.deletedBy = undefined;
+                  } else {
+                    const split = Object.fromEntries(
+                      e.shares.map((s) => [String(s.userId), s.percent!]),
+                    );
+                    e.set({
+                      amountCents: row.original,
+                      payments: [{ userId: owner, amountCents: row.original }],
+                      shares: sharesFor(row.original, owner, split),
+                    });
+                  }
+                  e.version++;
+                  await e.save({ session });
+                  const prior = box.rows.find(
+                    (r) =>
+                      r.state === "refund" &&
+                      r.expense === row.expense &&
+                      r.version === row.version! - 1,
+                  );
+                  if (prior) prior.version = e.version;
+                  delete row.original;
+                  changed = true;
+                }
+                row.state = "pending";
+                delete row.expense;
+                delete row.shared;
+                delete row.version;
+                continue;
+              }
+              check(
+                row.state === "pending",
+                "This transaction has already been reviewed.",
+              );
+              if (d.action === "exclude") {
+                row.state = "excluded";
+                continue;
+              }
               check(
                 !row.counterpart &&
-                  row.kind !== "Income" &&
-                  row.kind !== "Transfer",
-                "Change the transaction type in Finances first.",
+                  kindOf(row) !== "Transfer" &&
+                  kindOf(row) !== "Income",
+                "Change the financial classification first.",
               );
-              if (row.state === "refund") {
-                const e = await Expense.findOne({
-                  _id: row.expense,
+              const cents = d.shared ?? Math.abs(row.cents);
+              check(
+                Number.isSafeInteger(cents) &&
+                  cents > 0 &&
+                  cents <= Math.abs(row.cents),
+                "Check the shared amount.",
+              );
+              if (d.action === "share") {
+                check(row.cents > 0);
+                const mine = percent(d.percent);
+                check(
+                  home.members.length === 2 || mine === 100,
+                  "Refresh to check your household split.",
+                );
+                const split = Object.fromEntries(
+                  home.members.map((m) => [
+                    String(m.userId),
+                    String(m.userId) === owner
+                      ? mine
+                      : Number((100 - mine).toFixed(2)),
+                  ]),
+                );
+                const e = new Expense({
                   householdId: home._id,
-                  version: row.version,
+                  description: text(d.title),
+                  category: text(d.category, 100),
+                  currency: "CAD",
+                  amountCents: cents,
+                  payments: [{ userId: owner, amountCents: cents }],
+                  shares: sharesFor(cents, owner, split),
+                  splitMethod: "percentage",
+                  createdBy: owner,
+                  expenseDate: row.date,
+                });
+                await e.save({ session });
+                row.state = "posted";
+                row.expense = String(e._id);
+                row.version = e.version;
+                changed = true;
+              } else {
+                check(
+                  d.expense &&
+                    mongoose.isObjectIdOrHexString(d.expense) &&
+                    Number.isSafeInteger(d.version),
+                );
+                const e = await Expense.findOne({
+                  _id: d.expense,
+                  householdId: home._id,
+                  kind: { $ne: "settlement" },
+                  isDeleted: false,
+                  currency: "CAD",
+                  version: d.version,
                 }).session(session);
                 check(
                   e &&
-                    row.original &&
-                    row.shared &&
-                    String(e.payments[0]?.userId) === owner &&
-                    (e.isDeleted
-                      ? row.original === row.shared
-                      : e.amountCents + row.shared === row.original),
-                  "The purchase changed. Undo newer refunds first or review the expense.",
+                    e.payments.length === 1 &&
+                    String(e.payments[0].userId) === owner,
+                  "Expense changed. Refresh and review it again.",
                 );
-                if (e.isDeleted) {
-                  e.isDeleted = false;
-                  e.deletedAt = undefined;
-                  e.deletedBy = undefined;
-                } else {
-                  const split = Object.fromEntries(
-                    e.shares.map((s) => [String(s.userId), s.percent!]),
+                if (d.action === "link") {
+                  check(
+                    row.cents > 0 &&
+                      cents === e.amountCents &&
+                      !box.rows.some(
+                        (r) => r.expense === d.expense && r.state !== "refund",
+                      ),
+                    "Check the amount or unlink the previous transaction.",
                   );
-                  e.set({
-                    amountCents: row.original,
-                    payments: [{ userId: owner, amountCents: row.original }],
-                    shares: sharesFor(row.original, owner, split),
-                  });
-                }
-                e.version++;
-                await e.save({ session });
-                const prior = box.rows.find(
-                  (r) =>
-                    r.state === "refund" &&
-                    r.expense === row.expense &&
-                    r.version === row.version! - 1,
-                );
-                if (prior) prior.version = e.version;
-                delete row.original;
-                changed = true;
-              }
-              row.state = "pending";
-              delete row.expense;
-              delete row.shared;
-              delete row.version;
-              continue;
-            }
-            check(
-              row.state === "pending",
-              "This transaction has already been reviewed.",
-            );
-            if (d.action === "exclude") {
-              row.state = "excluded";
-              continue;
-            }
-            check(
-              !row.counterpart &&
-                kindOf(row) !== "Transfer" &&
-                kindOf(row) !== "Income",
-              "Change the financial classification first.",
-            );
-            const cents = d.shared ?? Math.abs(row.cents);
-            check(
-              Number.isSafeInteger(cents) &&
-                cents > 0 &&
-                cents <= Math.abs(row.cents),
-              "Check the shared amount.",
-            );
-            if (d.action === "share") {
-              check(row.cents > 0);
-              const mine = percent(d.percent);
-              check(
-                home.members.length === 2 || mine === 100,
-                "Refresh to check your household split.",
-              );
-              const split = Object.fromEntries(
-                home.members.map((m) => [
-                  String(m.userId),
-                  String(m.userId) === owner
-                    ? mine
-                    : Number((100 - mine).toFixed(2)),
-                ]),
-              );
-              const e = new Expense({
-                householdId: home._id,
-                description: text(d.title),
-                category: text(d.category, 100),
-                currency: "CAD",
-                amountCents: cents,
-                payments: [{ userId: owner, amountCents: cents }],
-                shares: sharesFor(cents, owner, split),
-                splitMethod: "percentage",
-                createdBy: owner,
-                expenseDate: row.date,
-              });
-              await e.save({ session });
-              row.state = "posted";
-              row.expense = String(e._id);
-              row.version = e.version;
-              changed = true;
-            } else {
-              check(
-                d.expense &&
-                  mongoose.isObjectIdOrHexString(d.expense) &&
-                  Number.isSafeInteger(d.version),
-              );
-              const e = await Expense.findOne({
-                _id: d.expense,
-                householdId: home._id,
-                kind: { $ne: "settlement" },
-                isDeleted: false,
-                currency: "CAD",
-                version: d.version,
-              }).session(session);
-              check(
-                e &&
-                  e.payments.length === 1 &&
-                  String(e.payments[0].userId) === owner,
-                "Expense changed. Refresh and review it again.",
-              );
-              if (d.action === "link") {
-                check(
-                  row.cents > 0 &&
-                    cents === e.amountCents &&
-                    !box.rows.some(
-                      (r) => r.expense === d.expense && r.state !== "refund",
-                    ),
-                  "Check the amount or unlink the previous transaction.",
-                );
-                row.state = "linked";
-              } else {
-                check(
-                  d.action === "refund" &&
-                    row.cents < 0 &&
-                    cents <= e.amountCents,
-                  "Choose a purchase covering the refund.",
-                );
-                row.original = e.amountCents;
-                const net = e.amountCents - cents;
-                if (!net) {
-                  e.isDeleted = true;
-                  e.deletedAt = new Date();
-                  e.deletedBy = user._id;
+                  row.state = "linked";
                 } else {
                   check(
-                    e.shares.every((s) => s.percent !== undefined),
-                    "This purchase needs a percentage split.",
+                    d.action === "refund" &&
+                      row.cents < 0 &&
+                      cents <= e.amountCents,
+                    "Choose a purchase covering the refund.",
                   );
-                  const split = Object.fromEntries(
-                    e.shares.map((s) => [String(s.userId), s.percent!]),
-                  );
-                  e.set({
-                    amountCents: net,
-                    payments: [{ userId: owner, amountCents: net }],
-                    shares: sharesFor(net, owner, split),
-                  });
+                  row.original = e.amountCents;
+                  const net = e.amountCents - cents;
+                  if (!net) {
+                    e.isDeleted = true;
+                    e.deletedAt = new Date();
+                    e.deletedBy = user._id;
+                  } else {
+                    check(
+                      e.shares.every((s) => s.percent !== undefined),
+                      "This purchase needs a percentage split.",
+                    );
+                    const split = Object.fromEntries(
+                      e.shares.map((s) => [String(s.userId), s.percent!]),
+                    );
+                    e.set({
+                      amountCents: net,
+                      payments: [{ userId: owner, amountCents: net }],
+                      shares: sharesFor(net, owner, split),
+                    });
+                  }
+                  e.version++;
+                  await e.save({ session });
+                  row.state = "refund";
+                  row.kind = "Refund";
+                  changed = true;
                 }
-                e.version++;
-                await e.save({ session });
-                row.state = "refund";
-                row.kind = "Refund";
-                changed = true;
+                row.expense = d.expense;
+                row.version = e.version;
               }
-              row.expense = d.expense;
-              row.version = e.version;
+              row.shared = cents;
             }
-            row.shared = cents;
           }
-        }
-        box.revision++;
-        check(
-          Buffer.byteLength(JSON.stringify(box)) < 3500000,
-          "Financial history has reached its storage limit. No changes were saved.",
-        );
-        await collection.replaceOne(filter, box, { session, upsert: true });
-        return box;
-      });
+          box.revision++;
+          const added = await api.write(before, box);
+          let target = month;
+          if ("account" in cmd && added.length) {
+            const pending = added.filter((r) => r.state === "pending");
+            const selected =
+              params.has("inbox") && pending.length ? pending : added;
+            target = selected
+              .map((r) => r.date.slice(0, 7))
+              .sort()
+              .at(-1)!;
+          } else if ("finance" in cmd && "transaction" in cmd.finance) {
+            target = cmd.finance.transaction.date.slice(0, 7);
+          }
+          const result = await page(db, owner, session, target);
+          if ("account" in cmd) result.imported = added.length;
+          return result;
+        },
+        { readConcern: { level: "snapshot" } },
+      );
       if (changed) await afterChange(home._id);
       return Response.json(next);
     } finally {

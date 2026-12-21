@@ -150,6 +150,11 @@ export default function Tracker({ householdId }: { householdId?: string }) {
   function workspace(next: boolean, id = "") {
     setPanel(undefined);
     setFocusRow(id);
+    if (next)
+      setFinanceMonth(
+        box?.rows.find((r) => r.id === id)?.date.slice(0, 7) ||
+          today().slice(0, 7),
+      );
     setFinance(next);
     localStorage.setItem(
       "workspace:" + account?._id,
@@ -159,25 +164,6 @@ export default function Tracker({ householdId }: { householdId?: string }) {
   const [inbox, setInbox] = useState(false);
   const [box, setBox] = useState<Inbox>();
   const [statementError, setStatementError] = useState(false);
-  useEffect(() => {
-    if (!account) return;
-    let active = true;
-    apiRequest<Inbox>("/statements")
-      .then((data) => {
-        if (active) {
-          setBox((prev) =>
-            !prev || prev.revision < data.revision ? data : prev,
-          );
-          setStatementError(false);
-        }
-      })
-      .catch(() => {
-        if (active) setStatementError(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [account, inbox, finance]);
   useEffect(() => {
     if (account && !householdId)
       Promise.resolve().then(() =>
@@ -200,6 +186,41 @@ export default function Tracker({ householdId }: { householdId?: string }) {
   const [by, setBy] = useState("");
   const [period, setPeriod] = useState("");
   const [inboxMonth, setInboxMonth] = useState("");
+  const [financeMonth, setFinanceMonth] = useState("");
+  const detailId =
+    panel?.type === "expense" && !panel.copy && !panel.schedule
+      ? panel.entry?._id
+      : undefined;
+
+  const selectedMonth = finance
+    ? financeMonth || today().slice(0, 7)
+    : inbox
+      ? inboxMonth
+      : "";
+  const statementQuery = detailId
+    ? "?expense=" + encodeURIComponent(detailId)
+    : "?month=" + selectedMonth;
+  useEffect(() => {
+    if (!account) return;
+    let active = true;
+    apiRequest<Inbox>("/statements" + statementQuery)
+      .then((data) => {
+        if (active) {
+          setBox((prev) =>
+            !prev || prev.revision <= data.revision ? data : prev,
+          );
+          setStatementError(false);
+        }
+      })
+      .catch(() => {
+        if (active) setStatementError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [account, statementQuery]);
+
+  const pendingCount = box?.months?.reduce((n, x) => n + x.pending, 0) ?? 0;
   const [local, setLocal] = useState(false);
   const refresh = useCallback(
     async (signal?: AbortSignal) => {
@@ -527,10 +548,6 @@ export default function Tracker({ householdId }: { householdId?: string }) {
               .toLowerCase()
               .includes(query.trim().toLowerCase()),
         );
-  const detailId =
-    panel?.type === "expense" && !panel.copy && !panel.schedule
-      ? panel.entry?._id
-      : undefined;
   const linkedRows = detailId
     ? box?.rows.filter((row) => row.expense === detailId)
     : undefined;
@@ -763,8 +780,16 @@ export default function Tracker({ householdId }: { householdId?: string }) {
         </div>
         <main>
           {warning}
+          {statementError && box && (
+            <p className="error">
+              Couldn’t load transactions.{" "}
+              <button onClick={() => location.reload()}>Reload</button>
+            </p>
+          )}
           {box ? (
             <Finances
+              month={selectedMonth}
+              setMonth={setFinanceMonth}
               viewExpense={(id) => {
                 const entry = expenses.find((e) => e._id === id);
                 if (entry) {
@@ -838,6 +863,12 @@ export default function Tracker({ householdId }: { householdId?: string }) {
       </div>
       <main>
         {!panel && warning}
+        {statementError && inbox && box && (
+          <p className="error">
+            Couldn’t load transactions.{" "}
+            <button onClick={() => location.reload()}>Reload</button>
+          </p>
+        )}
         {!panel && (
           <AlertBanner
             home={home}
@@ -942,12 +973,7 @@ export default function Tracker({ householdId }: { householdId?: string }) {
                 setInbox(true);
               }}
             >
-              Import CSV & inbox{" "}
-              {box?.rows.some((r) => r.state === "pending")
-                ? "(" +
-                  box.rows.filter((r) => r.state === "pending").length +
-                  ")"
-                : ""}
+              Import CSV & inbox {pendingCount ? "(" + pendingCount + ")" : ""}
             </button>
           </div>
         )}

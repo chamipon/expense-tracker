@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { apiRequest } from "@/lib/api";
 import {
   accountTypes,
   visibility,
@@ -139,8 +140,24 @@ export function TransactionEditor({
     account &&
     (!allocation ||
       (!remaining && allocations.every((a) => a.category && a.cents)));
-  const candidates = row ? box.rows.filter((r) => matches(row, r)) : [];
-  const pair = box.rows.find((r) => r.id === row?.counterpart);
+  const [nearby, setNearby] = useState<Row[]>([]);
+  const [failed, fail] = useState(false);
+  useEffect(() => {
+    if (!row || row.expense) return;
+    let active = true;
+    apiRequest<Row[]>("/statements?related=" + encodeURIComponent(row.id))
+      .then((rows) => {
+        if (active) setNearby(rows);
+      })
+      .catch(() => {
+        if (active) fail(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [row]);
+  const candidates = row ? nearby.filter((r) => matches(row, r)) : [];
+  const pair = nearby.find((r) => r.id === row?.counterpart);
   const name = (id: string) => box.accounts.find((a) => a.id === id)?.name;
   const types: Kind[] = locked
     ? incoming
@@ -232,7 +249,14 @@ export function TransactionEditor({
             </div>
           </>
         )}
-        {pair ? (
+        {failed && (
+          <small className="error">
+            Couldn’t check transfer matches. Reopen to retry.
+          </small>
+        )}
+        {row?.counterpart && !pair ? (
+          <p>Checking transfer…</p>
+        ) : pair ? (
           <>
             <p>
               Matched transfer · {name(pair.account)} · {pair.date} ·{" "}

@@ -67,6 +67,11 @@ export type Rule = {
   title: string;
 };
 export type Inbox = {
+  month?: string;
+  months?: { account: string; month: string; pending: number }[];
+  blocked?: string[];
+  imported?: number;
+  categories?: string[];
   financeRules?: FinanceRule[];
   revision: number;
   accounts: Account[];

@@ -47,10 +47,13 @@ export function Statements(props: Inputs) {
     setBusy(true);
     notify("");
     try {
-      const saved = await apiRequest<Inbox>("/statements", {
-        method: "POST",
-        json: { ...change, revision: box.revision },
-      });
+      const saved = await apiRequest<Inbox>(
+        "/statements?inbox=1&month=" + month,
+        {
+          method: "POST",
+          json: { ...change, revision: box.revision },
+        },
+      );
       setBox(saved);
       select([]);
       if ("account" in change) {
@@ -59,19 +62,11 @@ export function Statements(props: Inputs) {
           return true;
         }
         filter(saved.accounts[0].id);
-        const added = saved.rows.slice(box.rows.length);
-        const pending = added.filter((r) => r.state === "pending");
-        const latest = (pending.length ? pending : added)
-          .map((r) => r.date.slice(0, 7))
-          .sort()
-          .at(-1);
-        if (latest) changeMonth(latest);
+        if (saved.month) changeMonth(saved.month);
         show(50);
         setView("Pending");
         search("");
-        notify(
-          saved.rows.length - box.rows.length + " new transactions imported.",
-        );
+        notify((saved.imported ?? 0) + " new transactions imported.");
       } else if ("removeAccount" in change) {
         filter("");
         setView("Pending");
@@ -97,17 +92,17 @@ export function Statements(props: Inputs) {
   };
   const p = { ...props, busy, commit };
   const blocked = new Set(
-    box.rows.flatMap((r) =>
-      r.expense && r.state !== "refund" ? [r.expense] : [],
-    ),
+    box.blocked ??
+      box.rows.flatMap((r) =>
+        r.expense && r.state !== "refund" ? [r.expense] : [],
+      ),
   );
   const history = box.rows.filter((r) => !account || r.account === account);
   const counts = new Map<string, number>();
-  for (const row of history) {
-    if (row.state !== "pending") continue;
-    const key = row.date.slice(0, 7);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
+  const summary =
+    box.months?.filter((m) => !account || m.account === account) ?? [];
+  for (const m of summary)
+    if (m.pending) counts.set(m.month, (counts.get(m.month) ?? 0) + m.pending);
   const otherMonth = [...counts.keys()]
     .sort()
     .reverse()
@@ -173,7 +168,7 @@ export function Statements(props: Inputs) {
           {view !== "Rules" && (
             <MonthPager
               value={month}
-              dates={history.map((r) => r.date)}
+              dates={summary.map((r) => r.month)}
               pending={counts}
               onChange={changeMonth}
             />
@@ -314,27 +309,31 @@ export function Statements(props: Inputs) {
                 )}
               </div>
             )}
-            {!rows.length && (
-              <div className="empty">
-                <Tray />
-                <b>
-                  {view === "Pending" && !query
-                    ? "No pending transactions this month"
-                    : "No matching transactions"}
-                </b>
-                {view === "Pending" && !query && otherMonth && (
-                  <button
-                    className="link"
-                    onClick={() => changeMonth(otherMonth)}
-                  >
-                    Review pending transactions in{" "}
-                    {new Date(otherMonth + "-01T12:00").toLocaleDateString(
-                      "en-CA",
-                      { month: "long", year: "numeric" },
-                    )}
-                  </button>
-                )}
-              </div>
+            {box.month !== month ? (
+              <p role="status">Loading transactions…</p>
+            ) : (
+              !rows.length && (
+                <div className="empty">
+                  <Tray />
+                  <b>
+                    {view === "Pending" && !query
+                      ? "No pending transactions this month"
+                      : "No matching transactions"}
+                  </b>
+                  {view === "Pending" && !query && otherMonth && (
+                    <button
+                      className="link"
+                      onClick={() => changeMonth(otherMonth)}
+                    >
+                      Review pending transactions in{" "}
+                      {new Date(otherMonth + "-01T12:00").toLocaleDateString(
+                        "en-CA",
+                        { month: "long", year: "numeric" },
+                      )}
+                    </button>
+                  )}
+                </div>
+              )
             )}
             {visible.map(({ r, s }) => {
               const e = expenses.find((x) => x._id === r.expense);

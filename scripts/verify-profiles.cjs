@@ -122,7 +122,11 @@ async function run() {
         (u) => u.name === "Alex Renamed" && u._id === h.members[0].userId,
       ),
     );
-    const url = "/api/statements";
+    const url = "/api/statements?month=2026-04";
+    const {execFileSync}=require("node:child_process");
+    execFileSync(process.execPath,["--experimental-strip-types",require.resolve("./verify-finance-migration.cjs")],{
+      stdio:"inherit",env:{...process.env,TEST_MONGO_URI:mongo.getUri()}
+    });
     assert.equal((await c(url)).status, 403);
     let box = await (await a(url)).json();
     const change = async (cmd) => {
@@ -149,6 +153,19 @@ async function run() {
       { date: "2026-04-04", merchant: "Return", cents: -4000 },
     ];
     await change({ account: { id: "", name: "Card", mapping }, lines });
+    const archived={date:"2026-03-31",merchant:"Archive",cents:-20000};
+    await change({account:{id:"",name:"Second card",mapping},lines:[archived]});
+    assert.equal(box.month,"2026-03");
+    box=await (await a(url)).json();
+    assert.equal(box.rows.length,3);
+    const past=await (await a("/api/statements?month=2026-03")).json();
+    assert.equal(past.rows.length,1);
+    const related=await (await a("/api/statements?related="+box.rows[0].id)).json();
+    assert.ok(related.some(r=>r.id===past.rows[0].id));
+    const preview=await a(url+"&preview=1",{account:box.accounts[0],revision:box.revision,lines:[archived,archived]},"POST");
+    assert.deepEqual(await preview.json(),[1]);
+    assert.equal((await (await a(url)).json()).revision,box.revision);
+    await change({removeAccount:box.accounts[0].id});
     assert.equal((await (await b(url)).json()).rows.length, 0);
     assert.equal(
       (
@@ -276,7 +293,7 @@ async function run() {
     assert.ok(box.rows.every((row) => row.account !== originalAccount));
     assert.equal((await a(deleteUrl, {}, "DELETE")).status, 404);
     const finance = (cmd) => change({finance:cmd});
-    const shared = async () => (await b(url+"?shared=1")).json();
+    const shared = async () => (await b(url+"&shared=1")).json();
     const settings = {id:"",name:"Personal",type:"Credit card",visibility:"Private"};
     await finance({settings});
     settings.id=box.accounts[0].id;

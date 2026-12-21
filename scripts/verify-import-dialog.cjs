@@ -147,14 +147,17 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     assert.equal(await transactions.count(), 9);
     await page.getByLabel("Select Sobeys #1", { exact: true }).check();
     await button("Previous month").click();
+    await transactions.filter({hasText:"Sobeys #0"}).waitFor();
     assert.equal(await transactions.count(), 1);
     assert.match(await transactions.innerText(), /Sobeys #0/);
     assert.equal(await button("Exclude 1").count(), 0);
     await month.selectOption("2026-03");
+    await transactions.nth(8).waitFor();
     assert.equal(await page.getByRole("checkbox", { checked: true }).count(), 0);
     await button("Next month").click();
     assert.equal(await transactions.count(), 0);
     await button(/Review pending transactions in March/).click();
+    await transactions.nth(8).waitFor();
     assert.equal(await transactions.count(), 9);
     console.log("Monthly expenses, inbox paging and selection isolation passed");
     await button("Rename account").click();

@@ -8,7 +8,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { apiRequest, type User } from "@/lib/api";
-import { money, today } from "@/lib/ledger";
+import { money } from "@/lib/ledger";
 import { kindOf, total, type SharedAccount } from "@/lib/finance";
 import {
   payment,
@@ -30,6 +30,8 @@ type Input = Omit<Props, "busy" | "commit"> & {
   people: User[];
   refresh: () => Promise<void>;
   focusRow: string;
+  month: string;
+  setMonth: (month: string) => void;
   viewExpense: (id: string) => void;
 };
 type Item = Line & {
@@ -44,10 +46,7 @@ const icons = [Wallet, Landmark, ListFilter];
 export function Finances(props: Input) {
   const { box, setBox, people, focusRow } = props;
   const [page, tab] = useState(0);
-  const [month, setMonth] = useState(
-    box.rows.find((r) => r.id === focusRow)?.date.slice(0, 7) ||
-      today().slice(0, 7),
-  );
+  const { month, setMonth } = props;
   const [modal, open] = useState(focusRow ? "edit" : "");
   const [id, pick] = useState(focusRow);
   const [busy, setBusy] = useState(false);
@@ -65,7 +64,7 @@ export function Finances(props: Input) {
       const n = ++sequence;
       try {
         const result = await apiRequest<SharedAccount[]>(
-          "/statements?shared=1",
+          "/statements?shared=1&month=" + month,
           { cache: "no-store" },
         );
         if (n === sequence) {
@@ -89,7 +88,7 @@ export function Finances(props: Input) {
       document.removeEventListener("visibilitychange", sync);
       window.removeEventListener("focus", sync);
     };
-  }, []);
+  }, [month]);
   const owned = box.accounts.find((a) => a.id === account);
   const row = box.rows.find((r) => r.id === id);
   const close = () => {
@@ -105,22 +104,17 @@ export function Finances(props: Input) {
     setBusy(true);
     tell("");
     try {
-      const next = await apiRequest<Inbox>("/statements", {
+      const next = await apiRequest<Inbox>("/statements?month=" + month, {
         method: "POST",
         json: { revision: box.revision, ...change },
       });
       setBox(next);
       if ("account" in change) {
-        const added = next.rows.slice(box.rows.length);
-        const last = added
-          .map((r) => r.date)
-          .sort()
-          .at(-1);
-        if (last) setMonth(last.slice(0, 7));
+        if (next.month) setMonth(next.month);
         filter(next.accounts[0].id);
         reset();
         tab(0);
-        tell(added.length + " new transactions imported.");
+        tell((next.imported ?? 0) + " new transactions imported.");
       } else if ("finance" in change) {
         const f = change.finance;
         if ("transaction" in f) {
@@ -157,9 +151,10 @@ export function Finances(props: Input) {
   const save = (finance: FinanceChange) => commit({ finance });
   const p = { ...props, commit, busy };
   const blocked = new Set(
-    box.rows.flatMap((r) =>
-      r.expense && r.state !== "refund" ? [r.expense] : [],
-    ),
+    box.blocked ??
+      box.rows.flatMap((r) =>
+        r.expense && r.state !== "refund" ? [r.expense] : [],
+      ),
   );
   const owner = (a: SharedAccount) =>
     people.find((u) => u._id === a.owner)?.name || "Household";
@@ -198,7 +193,9 @@ export function Finances(props: Input) {
     )
     .sort((a, b) => b.date.localeCompare(a.date));
   const dates = [
-    ...own.map((r) => r.date),
+    ...(box.months ?? [])
+      .filter((m) => !account || account === "mine" || m.account === account)
+      .map((m) => m.month),
     ...others.flatMap((a) => Object.keys(a.months)),
   ];
   const options = [
@@ -209,7 +206,7 @@ export function Finances(props: Input) {
       "Insurance",
       "Mortgage",
       "Loan payment",
-      ...box.rows.flatMap((r) => r.allocations?.map((a) => a.category) ?? []),
+      ...(box.categories ?? []),
     ]),
   ];
   const dialogs = { save, busy, close };
@@ -294,18 +291,22 @@ export function Finances(props: Input) {
               }}
             />
           </div>
-          <div className="financeTotals">
-            {[
-              ["Income", sums.income],
-              ["Spending", sums.spending],
-              ["Net", sums.income - sums.spending],
-            ].map(([label, n]) => (
-              <section key={label}>
-                <small>{label}</small>
-                <strong>{money(Number(n))}</strong>
-              </section>
-            ))}
-          </div>
+          {box.month !== month ? (
+            <p role="status">Loading transactions…</p>
+          ) : (
+            <div className="financeTotals">
+              {[
+                ["Income", sums.income],
+                ["Spending", sums.spending],
+                ["Net", sums.income - sums.spending],
+              ].map(([label, n]) => (
+                <section key={label}>
+                  <small>{label}</small>
+                  <strong>{money(Number(n))}</strong>
+                </section>
+              ))}
+            </div>
+          )}
           <small>
             Monthly totals in CAD · Refunds reduce spending. Transfers are
             excluded.
@@ -354,7 +355,7 @@ export function Finances(props: Input) {
                 )}
               </select>
             </div>
-            {!visible.length && (
+            {box.month === month && !visible.length && (
               <div className="empty">
                 <Wallet />
                 <b>

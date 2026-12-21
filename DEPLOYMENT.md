@@ -45,14 +45,32 @@ Finances counts the full CAD transaction once, including purchases excluded from
 
 Only account owners can edit their records. Shared totals exposes the account name, type and monthly summary. Shared additionally exposes merchant, date, amount, classification and allocations, including history. The review queue, rules and CSV mapping stay with the owner. All visibility changes apply to future reads. Closing access cannot recall information already seen.
 
-Each member's account data, rules and transaction history share the existing 3,500,000-byte JSON limit. Check capacity before large imports. Deleting an account also removes manual transactions. Keep source statements separately.
+MongoDB stores one document per financial account, transaction and merchant rule in `financial_accounts`, `financial_transactions` and `merchant_rules`. A small `finance_state` document per owner tracks revisions and import ordering. Shared expenses remain in `expenses`. Monthly reads return the selected month's transactions and navigation metadata. Deleting a financial account also removes its manual transactions. Keep source statements separately.
 
 Sign in and open **Expenses → Import CSV & inbox → Import CSV**. Use a separate nickname for each CAD account. The signed-in member owns that account and pays its purchases. Choose the same account for later files to reuse the column mapping and detect overlaps. The unauthenticated local ledger has no private inbox.
 
 Use a UTF-8 file up to 4 MB with at most 3,000 transactions. Choose comma, semicolon or tab, set the header option and date order, then map the description and amounts. Dates need a four-digit year. Confirm that charges appear as purchases and deposits as credits before importing. Invalid rows require explicit confirmation to skip.
 
-The browser parses the file. MongoDB stores mapped fields, mapping settings, account nicknames, rules and reconciliation references in statement_inboxes, keyed by the authenticated member. Never include card or account numbers in nicknames or expense titles. Only the approved shared portion enters the ledger. Removing an account clears its mapping and private history, including duplicate detection and refund undo information. It leaves household expenses and personal merchant rules intact.
+The browser parses the file. Hearth sends mapped rows for duplicate preview and again on approval. Never include card or account numbers in nicknames or expense titles. Only the approved shared portion enters the ledger. Removing an account clears its mapping and transaction history, including duplicate detection and refund undo information. It leaves household expenses and personal merchant rules intact.
 
 Overlaps use date, normalized description, amount and occurrence count per account. If two purchases are indistinguishable across separate files, import a statement containing both. Match suggestions consider the payer, amount, merchant, posting dates within five days and recurring entries. Review scheduled items before creating another expense. Link existing purchases without duplicating them. Unlinking leaves the expense intact. Refunds adjust the original purchase and can be undone from Reconciled if the purchase has not been edited since.
 
 Personal merchant rules can suggest a category and percentage, request review, check for recurring charges or exclude future rows. Restore excluded items from Excluded. Bulk review supports up to 30 selected suggestions at once.
+
+### Moving legacy statement inboxes
+
+Run from the project root using Node 22 with the intended Atlas configuration in `frontend/.env.local`. Run preparation even for a new database to create the unique and lookup indexes.
+
+```sh
+node --experimental-strip-types --env-file=frontend/.env.local scripts/migrate-finances.cjs --check
+node --experimental-strip-types --env-file=frontend/.env.local scripts/migrate-finances.cjs --prepare
+```
+
+Preparation creates the collections and indexes, copies each owner's data in a transaction, checks every field and aborts the copy. Once the old deployment has stopped accepting writes, run the following commands. The new API blocks writes for unmigrated legacy owners until the migration commits.
+
+```sh
+node --experimental-strip-types --env-file=frontend/.env.local scripts/migrate-finances.cjs --apply
+node --experimental-strip-types --env-file=frontend/.env.local scripts/migrate-finances.cjs --verify
+```
+
+The original `statement_inboxes` documents remain as a point-in-time backup. Rerunning checks the source revision and never overwrites later edits. Full equality is verified at migration and while the destination is still at that revision. A changed legacy revision requires manual reconciliation. After new transactions are recorded, restore from a consistent backup of all collections if needed. Deploying the old version alone would hide those later changes.
