@@ -128,11 +128,11 @@ export async function statements(subject: string, request: Request) {
           const name = text(cmd.account.name, 60);
           check(
             privateLabel(name) === name,
-            "Use a nickname without your account number.",
+            "Leave account numbers out of the name.",
           );
           check(
             !/\d{8,}/.test(name),
-            "Use a nickname without your account number.",
+            "Leave account numbers out of the name.",
           );
           const id = cmd.account.id ? text(cmd.account.id, 50) : randomUUID();
           check(!cmd.account.id || box.accounts.some((a) => a.id === id));

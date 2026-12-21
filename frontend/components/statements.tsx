@@ -5,6 +5,7 @@ import {
   Inbox as Tray,
   ShieldCheck,
   ChevronRight,
+  Pencil,
   Trash2,
 } from "lucide-react";
 import { apiRequest } from "@/lib/api";
@@ -21,6 +22,7 @@ type Inputs = Omit<Props, "busy" | "commit"> & {
 export function Statements(props: Inputs) {
   const { box, expenses, setBox, refresh } = props;
   const [account, filter] = useState("");
+  const [newName, setNewName] = useState("");
   const [view, setView] = useState("Pending");
   const [query, search] = useState("");
   const [modal, open] = useState("");
@@ -43,6 +45,10 @@ export function Statements(props: Inputs) {
       setBox(saved);
       select([]);
       if ("account" in change) {
+        if (!change.lines.length) {
+          notify("Account renamed.");
+          return true;
+        }
         filter(saved.accounts[0].id);
         setView("Pending");
         search("");
@@ -151,6 +157,18 @@ export function Statements(props: Inputs) {
                 </option>
               ))}
             </select>
+            {active && (
+              <button
+                title="Rename account"
+                aria-label="Rename account"
+                onClick={() => {
+                  setNewName(active.name);
+                  open("rename");
+                }}
+              >
+                <Pencil />
+              </button>
+            )}
             {active && (
               <button
                 title="Delete account and private history"
@@ -424,6 +442,41 @@ export function Statements(props: Inputs) {
               Confirm {decisions.length} decisions
             </button>
           </div>
+        </Modal>
+      )}
+      {modal === "rename" && active && (
+        <Modal title="Rename account" close={close}>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (
+                await commit({
+                  account: { ...active, name: newName.trim() },
+                  lines: [],
+                })
+              )
+                open("");
+            }}
+          >
+            <label>
+              Account name
+              <input
+                data-focus
+                required
+                maxLength={60}
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+              />
+            </label>
+            <button
+              className="primary"
+              disabled={
+                busy || !newName.trim() || newName.trim() === active.name
+              }
+            >
+              Save name
+            </button>
+          </form>
         </Modal>
       )}
       {modal === "delete" && active && (

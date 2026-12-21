@@ -62,7 +62,24 @@ module.exports = async function verifyDialog(base, token) {
     await dialog.getByText("Sobeys #9").waitFor();
     await button("Import 10 transactions").click();
     await dialog.waitFor({ state: "hidden" });
+    await button("Rename account").click();
+    await dialog.getByLabel("Account name").fill("Renamed Visa");
+    await button("Save name").click();
+    await dialog.waitFor({ state: "hidden" });
     await button("Import CSV").click();
+    const selector = dialog.getByRole("combobox", {
+      name: "Account",
+      exact: true,
+    });
+    assert.equal(
+      await selector.locator("option:checked").innerText(),
+      "Renamed Visa",
+    );
+    assert.equal(await dialog.getByRole("textbox").count(), 0);
+    await selector.selectOption({ label: "+ New account" });
+    await dialog.getByLabel("Account name").waitFor();
+    assert.equal(await selector.count(), 0);
+    await button("Use a saved account").click();
     await upload();
     await button("Preview transactions").click();
     await button("Save settings").waitFor();

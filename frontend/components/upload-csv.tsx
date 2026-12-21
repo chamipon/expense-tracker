@@ -37,6 +37,8 @@ export function Upload({
   initial: string;
 }) {
   const [account, setAccount] = useState(initial);
+  const [creating, setCreating] = useState(!box.accounts.length);
+  const [previousId, setPreviousId] = useState(initial);
   const saved = box.accounts.find((a) => a.id === account);
   const [name, setName] = useState(saved?.name || "");
   const [file, setFile] = useState("");
@@ -102,13 +104,13 @@ export function Upload({
   const accountIssue =
     name.trim() &&
     (privateLabel(name.trim()) !== name.trim() || /\d{8,}/.test(name))
-      ? "Use a nickname without account numbers."
+      ? "Leave account numbers out of the name."
       : box.accounts.some(
             (a) =>
               a.id !== account &&
               a.name.toLowerCase() === name.trim().toLowerCase(),
           )
-        ? "That name is already saved. Select it under Account."
+        ? "That account already exists. Choose “Use a saved account” to select it."
         : "";
   function resetMapping(text: string, existing?: Mapping) {
     let next = existing;
@@ -228,7 +230,9 @@ export function Upload({
           <h3 ref={heading} tabIndex={-1}>
             {
               [
-                "Choose your account and file",
+                creating
+                  ? "Name your account and choose a file"
+                  : "Choose your account and file",
                 "Match your statement columns",
                 "Check your transactions",
               ][step]
@@ -236,45 +240,67 @@ export function Upload({
           </h3>
           {step === 0 && (
             <>
-              <p>
-                Use the same account each time so Hearth can reuse your settings
-                and spot duplicates.
-              </p>
-              <div className={box.accounts.length ? "csvPair" : "stack"}>
-                {!!box.accounts.length && (
+              <div className="stack">
+                {!creating ? (
                   <label>
                     Account
                     <select
                       disabled={reading}
-                      value={account}
+                      value={account || "choose"}
                       onChange={(e) => {
                         const a = box.accounts.find(
                           (a) => a.id === e.target.value,
                         );
+                        if (!a) setPreviousId(account);
                         setAccount(e.target.value);
+                        setCreating(!a);
                         setName(a?.name || "");
                         resetMapping(raw, a?.mapping);
                       }}
                     >
-                      <option value="">New account</option>
+                      <option value="choose" disabled>
+                        Choose an account
+                      </option>
                       {box.accounts.map((a) => (
                         <option key={a.id} value={a.id}>
                           {a.name}
                         </option>
                       ))}
+                      <option value="">+ New account</option>
                     </select>
                   </label>
+                ) : (
+                  <>
+                    <label>
+                      Account name
+                      <input
+                        required
+                        placeholder="Everyday Visa"
+                        maxLength={60}
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                      />
+                    </label>
+                    {!!box.accounts.length && (
+                      <button
+                        type="button"
+                        className="link"
+                        disabled={reading}
+                        onClick={() => {
+                          setCreating(false);
+                          const previous = box.accounts.find(
+                            (a) => a.id === previousId,
+                          );
+                          setAccount(previousId);
+                          setName(previous?.name || "");
+                          resetMapping(raw, previous?.mapping);
+                        }}
+                      >
+                        Use a saved account
+                      </button>
+                    )}
+                  </>
                 )}
-                <label>
-                  Account nickname
-                  <input
-                    required
-                    placeholder="Everyday Visa"
-                    maxLength={60}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                </label>
               </div>
               {accountIssue && (
                 <small className="error" role="alert">
