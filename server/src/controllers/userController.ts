@@ -1,4 +1,4 @@
-import { Request, Response } from "express";
+import type { Request, Response } from "../http";
 import mongoose from "mongoose";
 import Expense from "../models/expense";
 import User from "../models/user";

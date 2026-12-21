@@ -1,7 +1,8 @@
-import { Request, Response } from "express";
+import { Recurring } from "../schedules";
+import type { Request, Response } from "../http";
 import mongoose from "mongoose";
 import Expense from "../models/expense";
-import Household from "../models/household";
+import Household, { checkSettings } from "../models/household";
 import { pathParamId } from "../helpers/pathParamId";
 
 export async function listHouseholds(req: Request, res: Response) {
@@ -17,7 +18,7 @@ export async function listHouseholds(req: Request, res: Response) {
 
 export async function createHousehold(req: Request, res: Response) {
 	try {
-		const household = new Household(req.body);
+		const household = new Household(checkSettings(req.body));
 
 		await household.save();
 
@@ -65,7 +66,9 @@ export async function updateHousehold(req: Request, res: Response) {
 		}
 
 		const keys = Object.keys(body);
-		const unknown = keys.filter((k) => k !== "name");
+		const unknown = keys.filter(
+			(k) => !["name", "members", "categories"].includes(k),
+		);
 		if (unknown.length > 0) {
 			return res.status(400).json({
 				message: `Unknown fields: ${unknown.join(", ")}`,
@@ -78,8 +81,8 @@ export async function updateHousehold(req: Request, res: Response) {
 
 		const household = await Household.findByIdAndUpdate(
 			id,
-			{ $set: { name: body.name.trim() } },
-			{ new: true, runValidators: true },
+			{ $set: checkSettings(req.body) },
+			{ returnDocument: "after", runValidators: true },
 		).lean();
 
 		if (!household) {
@@ -115,6 +118,7 @@ export async function deleteHousehold(req: Request, res: Response) {
 			{ $set: { isDeleted: true, deletedAt: now } },
 		);
 
+		await Recurring.deleteMany({householdId:id});
 		await household.deleteOne();
 
 		return res.status(204).send();

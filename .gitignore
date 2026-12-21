@@ -12,6 +12,8 @@ node_modules
 /.next/
 /out/
 
+server/dist/
+household.local.json*
 # production
 /build
 

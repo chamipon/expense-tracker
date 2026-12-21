@@ -1,14 +1,19 @@
 {
-	"scripts": {
-		"env": "tsx scripts/sync-env.ts",
-        "dev": "pnpm -r --parallel dev",
-        "build": "pnpm -r build"
-	},
-	"dependencies": {
-		"pnpm": "^11.0.9"
-	},
-	"devDependencies": {
-		"dotenv": "^17.4.2",
-		"typescript": "^5"
-	}
+  "private": true,
+  "packageManager": "pnpm@11.0.9",
+  "scripts": {
+    "migrate": "pnpm --filter server build && node server/migrate.cjs",
+    "test": "node --experimental-strip-types --test scripts/ledger.test.mjs scripts/access.test.mjs",
+    "env": "tsx scripts/sync-env.ts",
+    "dev:local": "pnpm --parallel --filter frontend --filter server dev:local",
+    "dev": "pnpm --filter frontend dev",
+    "build": "pnpm -r build"
+  },
+  "dependencies": {
+    "pnpm": "^11.0.9"
+  },
+  "devDependencies": {
+    "dotenv": "^17.4.2",
+    "typescript": "^5"
+  }
 }

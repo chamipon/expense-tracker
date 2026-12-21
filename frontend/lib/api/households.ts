@@ -3,10 +3,14 @@ import type { Household } from "./types";
 
 export interface CreateHouseholdInput {
 	name: string;
+	members?: Household["members"];
+	categories?: string[];
 }
 
 export interface UpdateHouseholdInput {
 	name: string;
+	members?: Household["members"];
+	categories?: string[];
 }
 
 export function listHouseholds(): Promise<Household[]> {

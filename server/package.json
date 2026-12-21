@@ -4,12 +4,12 @@
   "description": "",
   "license": "ISC",
   "author": "",
-  "type": "commonjs",
   "main": "index.js",
   "scripts": {
+    "dev:local": "pnpm build && node dist/index.js --local",
     "dev": "tsx watch src/index.ts",
-    "build": "tsc",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "node ../node_modules/typescript/bin/tsc",
+    "test": "pnpm build && node --test test-api.cjs"
   },
   "dependencies": {
     "@types/express": "^5.0.6",

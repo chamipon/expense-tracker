@@ -11,7 +11,9 @@ export type SplitMethod = "equal" | "percentage" | "custom" | "shares";
 export interface IExpense extends Document {
 	householdId: mongoose.Types.ObjectId;
 
+	scheduleId?: string;
 	description: string;
+	kind?: "expense" | "settlement";
 	notes?: string;
 
 	category?: string;
@@ -49,6 +51,8 @@ const ExpenseSchema = new Schema<IExpense>(
 			index: true,
 			validate: refExistsValidator(Household, "householdId"),
 		},
+		kind: { type: String, enum: ["expense", "settlement"], default: "expense" },
+		scheduleId: String,
 		description: {
 			type: String,
 			required: true,
@@ -181,17 +185,33 @@ ExpenseSchema.index({
 export function assertExpenseBalances(
 	amountCents: number,
 	payments: Pick<IPayment, "amountCents">[],
-	shares: Pick<IShare, "owedCents">[],
+	shares: Pick<IShare, "owedCents" | "percent">[],
 ): void {
+	if (
+		!Number.isSafeInteger(amountCents) ||
+		amountCents < 1 ||
+		payments.some(
+			(p) => !Number.isSafeInteger(p.amountCents) || p.amountCents < 0,
+		) ||
+		shares.some((s) => !Number.isSafeInteger(s.owedCents) || s.owedCents < 0)
+	)
+		throw Error("Use whole cents.");
+	const percentages = shares.map((s) => s.percent);
+	if (percentages.some((n) => n !== undefined)) {
+		const total = percentages.reduce<number>((n, p) => n + Number(p), 0);
+		if (
+			!Number.isFinite(total) ||
+			Math.abs(total - 100) > 0.00001 ||
+			percentages.some((p) => typeof p !== "number" || p < 0 || p > 100)
+		)
+			throw Error("Expense percentages must total 100%.");
+	}
 	const totalPaid = payments.reduce(
 		(sum, payment) => sum + payment.amountCents,
 		0,
 	);
 
-	const totalOwed = shares.reduce(
-		(sum, share) => sum + share.owedCents,
-		0,
-	);
+	const totalOwed = shares.reduce((sum, share) => sum + share.owedCents, 0);
 
 	if (totalPaid !== amountCents) {
 		throw new Error(
@@ -208,15 +228,10 @@ export function assertExpenseBalances(
 
 ExpenseSchema.pre("validate", function () {
 	const expense = this as IExpense;
-	assertExpenseBalances(
-		expense.amountCents,
-		expense.payments,
-		expense.shares,
-	);
+	assertExpenseBalances(expense.amountCents, expense.payments, expense.shares);
 });
 
 const Expense: Model<IExpense> =
-	mongoose.models.Expense ||
-	mongoose.model<IExpense>("Expense", ExpenseSchema);
+	mongoose.models.Expense || mongoose.model<IExpense>("Expense", ExpenseSchema);
 
 export default Expense;

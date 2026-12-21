@@ -1,9 +1,11 @@
-import { Request, Response } from "express";
+import { afterChange } from "../alerts";
+import type { Request, Response } from "../http";
 import mongoose from "mongoose";
 import Expense, { assertExpenseBalances } from "../models/expense";
 import { pathParamId } from "../helpers/pathParamId";
 
 const EXPENSE_PUT_ALLOWED_KEYS = new Set([
+  "kind",
   "householdId",
   "description",
   "notes",
@@ -40,14 +42,12 @@ const EXPENSE_PUT_REQUIRED_KEYS = [
   "version",
 ] as const;
 
-export async function createExpense(
-  req: Request,
-  res: Response
-) {
+export async function createExpense(req: Request, res: Response) {
   try {
     const expense = new Expense(req.body);
 
     await expense.save();
+    await afterChange(expense.householdId);
 
     return res.status(201).json(expense);
   } catch (error: any) {
@@ -57,10 +57,7 @@ export async function createExpense(
   }
 }
 
-export async function getExpenses(
-  req: Request,
-  res: Response
-) {
+export async function getExpenses(req: Request, res: Response) {
   try {
     const id = pathParamId(req.params.id);
 
@@ -117,13 +114,17 @@ export async function updateExpense(req: Request, res: Response) {
 
     for (const key of EXPENSE_PUT_REQUIRED_KEYS) {
       if (!(key in body)) {
-        return res.status(400).json({ message: `Missing required field: ${key}` });
+        return res
+          .status(400)
+          .json({ message: `Missing required field: ${key}` });
       }
     }
 
     const clientVersion = Number(body.version);
     if (!Number.isInteger(clientVersion) || clientVersion < 1) {
-      return res.status(400).json({ message: "version must be a positive integer" });
+      return res
+        .status(400)
+        .json({ message: "version must be a positive integer" });
     }
 
     if (!Array.isArray(body.payments) || !Array.isArray(body.shares)) {
@@ -145,10 +146,14 @@ export async function updateExpense(req: Request, res: Response) {
       return res.status(409).json({ message: "Stale or mismatched version" });
     }
 
-    const notes = "notes" in body ? (body.notes as string | undefined) : existing.notes;
+    const notes =
+      "notes" in body ? (body.notes as string | undefined) : existing.notes;
     const category =
-      "category" in body ? (body.category as string | undefined) : existing.category;
-    const tags = "tags" in body ? (body.tags as string[]) : existing.tags ?? [];
+      "category" in body
+        ? (body.category as string | undefined)
+        : existing.category;
+    const tags =
+      "tags" in body ? (body.tags as string[]) : (existing.tags ?? []);
 
     try {
       assertExpenseBalances(
@@ -163,6 +168,7 @@ export async function updateExpense(req: Request, res: Response) {
     const $set = {
       householdId: body.householdId,
       description: body.description,
+      kind: body.kind ?? existing.kind,
       notes,
       category,
       amountCents: body.amountCents,
@@ -178,7 +184,7 @@ export async function updateExpense(req: Request, res: Response) {
     const updated = await Expense.findOneAndUpdate(
       { _id: id, isDeleted: false, version: clientVersion },
       { $set },
-      { new: true, runValidators: true },
+      { returnDocument: "after", runValidators: true },
     );
 
     if (!updated) {
@@ -189,6 +195,9 @@ export async function updateExpense(req: Request, res: Response) {
       return res.status(409).json({ message: "Stale or mismatched version" });
     }
 
+    await afterChange(updated.householdId);
+    if (String(existing.householdId) !== String(updated.householdId))
+      await afterChange(existing.householdId);
     return res.json(updated);
   } catch (error: any) {
     return res.status(400).json({
@@ -217,6 +226,7 @@ export async function deleteExpense(req: Request, res: Response) {
       expense.deletedBy = new mongoose.Types.ObjectId(deletedBy);
     }
     await expense.save();
+    await afterChange(expense.householdId);
 
     return res.status(204).send();
   } catch (error: any) {

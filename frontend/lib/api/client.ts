@@ -41,7 +41,8 @@ export async function apiRequest<T>(
 		body,
 	});
 
-	if (res.status === 204) {
+	if (res.status === 401 && typeof window !== "undefined") window.location.replace("/signin");
+ if (res.status === 204) {
 		return undefined as T;
 	}
 

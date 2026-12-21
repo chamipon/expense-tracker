@@ -8,13 +8,19 @@ export interface ExpensePayment {
 }
 
 export interface ExpenseShare {
+	percent?: number;
 	userId: string;
 	owedCents: number;
 	paidCents: number;
 	netCents: number;
 }
 
+
+export type BalanceAlert={id:string;debtor:string;amountCents:number;thresholdCents:number;at:string};
 export interface Household {
+ alerts?:{thresholdCents:number|null;events:BalanceAlert[];active:string[]};
+	members?: { userId: string; percent: number }[];
+	categories?: string[];
 	_id: string;
 	name: string;
 }
@@ -24,10 +30,22 @@ export interface User {
 	name: string;
 }
 
+export interface Schedule {
+ _id:string;
+ householdId:string;
+ template:Expense;
+ frequency:string;
+ next:string;
+ until:string;
+ paused:boolean;
+ version:number;
+}
 export interface Expense {
+ scheduleId?:string;
 	_id: string;
 	householdId: string;
 	description: string;
+	kind?: "expense" | "settlement";
 	notes?: string;
 	category?: string;
 	amountCents: number;
@@ -49,6 +67,7 @@ export interface Expense {
 export interface CreateExpenseInput {
 	householdId: string;
 	description: string;
+	kind?: "expense" | "settlement";
 	notes?: string;
 	category?: string;
 	amountCents: number;

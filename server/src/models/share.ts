@@ -3,6 +3,7 @@ import { refExistsValidator } from "../validators/refExists";
 import User from "./user";
 
 export interface IShare {
+  percent?: number;
   userId: mongoose.Types.ObjectId;
 
   // What this user should owe for the expense
@@ -19,6 +20,7 @@ export interface IShare {
 
 export const ShareSchema = new Schema<IShare>(
   {
+    percent: { type: Number, min: 0, max: 100 },
     userId: {
       type: Schema.Types.ObjectId,
       ref: "User",
@@ -45,5 +47,5 @@ export const ShareSchema = new Schema<IShare>(
   },
   {
     _id: false,
-  }
+  },
 );

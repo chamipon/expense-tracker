@@ -1,0 +1,10 @@
+**/.env
+**/.env.*
+**/household.local.json*
+**/.git
+**/node_modules
+**/.next
+**/dist
+**/.vercel
+**/*.tsbuildinfo
+bruno

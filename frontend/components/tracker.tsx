@@ -1,0 +1,986 @@
+"use client";
+import type { Schedule } from "@/lib/api/types";
+import { AlertBanner, AlertBell, Alerts } from "./alerts";
+import Link from "next/link";
+import { useState, useEffect, useCallback } from "react";
+import {
+  Repeat2,
+  ArrowRight,
+  MoveRight,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Plus,
+  Moon,
+  Sun,
+  ShoppingBasket,
+  Utensils,
+  House,
+  Car,
+  ShoppingBag,
+  Zap,
+  Popcorn,
+  HeartPulse,
+  PawPrint,
+  Tag,
+  Copy,
+  Search,
+  ReceiptText,
+  Scale,
+  LayoutDashboard,
+  Users,
+  CheckCircle2,
+  Pencil,
+  Trash2,
+} from "lucide-react";
+import {
+  listHouseholds,
+  apiRequest,
+  getExpensesByHousehold,
+  deleteExpense,
+  type Expense,
+  type Household,
+  type User,
+} from "@/lib/api";
+import {
+  balances,
+  money,
+  even,
+  valid,
+  today,
+  presets,
+  type Transfer,
+  type Ledger,
+} from "@/lib/ledger";
+import { Modal, Settings, Settle, Editor, type Save } from "./forms";
+
+const icons = [
+  ShoppingBasket,
+  Utensils,
+  House,
+  Zap,
+  Car,
+  ShoppingBag,
+  Popcorn,
+  HeartPulse,
+  PawPrint,
+  Tag,
+];
+const colors = [
+  "#3282ea",
+  "#f19a44",
+  "#7868d9",
+  "#23ae99",
+  "#e86a82",
+  "#4fa8c1",
+  "#bf6fc3",
+  "#e06452",
+  "#939442",
+  "#7989a2",
+];
+const tabs = ["Overview", "Expenses", "Balances", "Household", "Recurring"];
+const navIcons = [LayoutDashboard, ReceiptText, Scale, Users, Repeat2];
+const formatDate = (day: string) =>
+  new Date(day.slice(0, 10) + "T12:00").toLocaleDateString("en-CA", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+function sum(entries: Expense[]) {
+  return entries.reduce((n, e) => n + e.amountCents, 0);
+}
+function ordered(entries: Expense[]) {
+  return entries.sort(
+    (a, b) =>
+      b.expenseDate.localeCompare(a.expenseDate) ||
+      b.createdAt.localeCompare(a.createdAt),
+  );
+}
+type Panel =
+  | {
+      type: "expense";
+      entry?: Expense;
+      copy?: boolean;
+      recurring?: boolean;
+      schedule?: Schedule;
+    }
+  | { type: "alerts" }
+  | { type: "settle"; transfer: Transfer }
+  | { type: "settings" }
+  | { type: "stop"; schedule: Schedule }
+  | { type: "undo"; entry: Expense };
+
+export default function Tracker({ householdId }: { householdId?: string }) {
+  const [ledger, setLedger] = useState<Ledger>();
+  const [homes, setHomes] = useState<Household[]>([]);
+  const [dark, setDark] = useState(false);
+  const [page, setPage] = useState(householdId ? 1 : 0);
+  const [panel, setPanel] = useState<Panel>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [month, setMonth] = useState("");
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("");
+  const [by, setBy] = useState("");
+  const [period, setPeriod] = useState("");
+  const [local, setLocal] = useState(false);
+  const refresh = useCallback(async () => {
+    const [list, users, status] = await Promise.all([
+      listHouseholds(),
+      apiRequest<User[]>("/users"),
+      apiRequest<{ storage?: string }>("/health"),
+    ]);
+    const id = householdId || localStorage.getItem("home");
+    const home = list.find((h) => h._id === id) || list[0] || null;
+    if (householdId && home?._id !== householdId)
+      throw Error("Household not found. Open the home page to choose another.");
+    const entries = home ? ordered(await getExpensesByHousehold(home._id)) : [];
+    const schedules = home
+      ? await apiRequest<Schedule[]>("/schedules/" + home._id)
+      : [];
+    schedules.sort(
+      (a, b) =>
+        Number(!a.next || a.paused) - Number(!b.next || b.paused) ||
+        a.next.localeCompare(b.next),
+    );
+    const members = home?.members?.map((m) => m.userId) || [];
+    const ids = new Set([
+      ...members,
+      ...[...entries, ...schedules.map((s) => s.template)].flatMap((e) =>
+        [...e.shares, ...e.payments].map((s) => s.userId),
+      ),
+    ]);
+    if (home && !members.length && list.length === 1 && !ids.size)
+      users.forEach((u) => ids.add(u._id));
+    const people = [...ids].map(
+      (id) =>
+        users.find((u) => u._id === id) || {
+          _id: id,
+          name: "Former member " + id.slice(-4),
+        },
+    );
+    setLocal(status.storage === "file");
+    setHomes(list);
+    setLedger({ home, people, entries, schedules });
+  }, [householdId]);
+  useEffect(() => {
+    const load = () =>
+      refresh()
+        .then(() => setError(""))
+        .catch((e) =>
+          setError(
+            e instanceof Error && e.message.startsWith("Household not found")
+              ? e.message
+              : "Couldn’t load your household. Check that the API is running.",
+          ),
+        );
+    Promise.resolve().then(() => {
+      setMonth(today().slice(0, 7));
+      setDark(
+        localStorage.getItem("theme") === "dark" ||
+          (!localStorage.theme &&
+            matchMedia("(prefers-color-scheme:dark)").matches),
+      );
+      load();
+    });
+  }, [refresh]);
+  useEffect(() => {
+    if (panel || busy) return;
+    if (!ledger) {
+      const retry = setTimeout(
+        () =>
+          refresh()
+            .then(() => setError(""))
+            .catch(() => {}),
+        5000,
+      );
+      return () => clearTimeout(retry);
+    }
+    const update = () => {
+      if (
+        !document.hidden ||
+        localStorage.getItem(
+          "notifications:" + ledger.home?._id + ":enabled",
+        ) === "yes"
+      )
+        refresh()
+          .then(() => setError(""))
+          .catch(() => setError("Couldn’t refresh. Check your connection."));
+    };
+    window.addEventListener("focus", update);
+    const timer = setInterval(update, 30000);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", update);
+    };
+  }, [ledger, refresh, panel, busy]);
+  useEffect(() => {
+    if (notice) {
+      const t = setTimeout(() => setNotice(""), 3000);
+      return () => clearTimeout(t);
+    }
+  }, [notice]);
+  const save: Save = async (task, message) => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await task();
+      setPanel(undefined);
+      setNotice(message);
+      if (panel?.type === "expense" && page === 1) {
+        setQuery("");
+        setFilter("");
+        setBy("");
+        setPeriod("");
+      }
+      try {
+        await refresh();
+      } catch {
+        setError("Saved. Reload to see the latest changes.");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn’t save. Please retry.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  function show(p?: Panel) {
+    if (!busy) {
+      setPanel(p);
+      setError("");
+    }
+  }
+  const theme = (
+    <button
+      className="theme"
+      aria-label={dark ? "Light mode" : "Dark mode"}
+      onClick={() => {
+        localStorage.setItem("theme", dark ? "light" : "dark");
+        setDark(!dark);
+      }}
+    >
+      {dark ? <Sun /> : <Moon />}
+    </button>
+  );
+  const brand = (
+    <Link className="brand" href="/">
+      <i />
+      Hearth
+    </Link>
+  );
+  const warning = error && (
+    <p className="error" role="alert">
+      {error} <button onClick={() => location.reload()}>Reload</button>
+    </p>
+  );
+  if (!ledger)
+    return (
+      <div className="app">
+        <main>
+          {brand}
+          {warning || <p>Loading household…</p>}
+        </main>
+      </div>
+    );
+  const { home, people, entries, schedules } = ledger;
+  const allRecords = [...entries, ...schedules.map((s) => s.template)];
+  const ids = people.map((p) => p._id);
+  const used = new Set(
+    allRecords.flatMap((e) =>
+      [...e.shares, ...e.payments].map((s) => s.userId),
+    ),
+  );
+  const saved = Object.fromEntries(
+    ids.map((id) => [
+      id,
+      home?.members?.find((m) => m.userId === id)?.percent ?? 0,
+    ]),
+  );
+  const defaults = valid(saved) ? saved : even(ids);
+  const categories = [
+    ...new Set([
+      ...presets,
+      ...(home?.categories || []),
+      ...allRecords.map((e) => e.category || "Other"),
+    ]),
+  ];
+  const settings = (
+    <Settings {...{ home, people, defaults, categories, used, save, busy }} />
+  );
+  if (!home || !people.length)
+    return (
+      <div className="app" data-dark={dark}>
+        <main className="setup">
+          <div className="line">
+            {brand}
+            {theme}
+          </div>
+          <section>
+            <div className="welcome">
+              <h1>Welcome home</h1>
+              <p>Set up your shared expenses in CAD.</p>
+            </div>
+            {settings}
+            {warning}
+          </section>
+          {local && <small>Stored on this server · Local file</small>}
+        </main>
+      </div>
+    );
+  const common = { home, people, defaults, categories, save, busy };
+  const expenses = entries.filter(
+    (e) => e.kind !== "settlement" && e.currency === "CAD",
+  );
+  const repayments = entries.filter(
+    (e) => e.kind === "settlement" && e.currency === "CAD",
+  );
+  const debts = balances([...expenses, ...repayments]);
+  const monthly = expenses.filter((e) => e.expenseDate.startsWith(month));
+  const total = sum(monthly);
+  const current = new Date(month + "-01T12:00");
+  function step(n: number) {
+    const d = new Date(current);
+    d.setMonth(d.getMonth() + n);
+    setMonth(today(d).slice(0, 7));
+  }
+  const groups = categories
+    .map((name, i) => ({
+      name,
+      color: colors[i % colors.length],
+      value: sum(monthly.filter((e) => (e.category || "Other") === name)),
+    }))
+    .filter((g) => g.value)
+    .sort((a, b) => b.value - a.value);
+  const stops: string[] = [];
+  let cursor = 0;
+  for (const g of groups) {
+    const start = cursor;
+    cursor += (g.value / total) * 100;
+    stops.push(g.color + " " + start + "% " + cursor + "%");
+  }
+  const gradient = stops.join(",");
+  const person = (id: string) =>
+    people.find((p) => p._id === id)?.name || "Unknown";
+  function browse(category = "", date = "") {
+    setFilter(category);
+    setPeriod(date);
+    setBy("");
+    setQuery("");
+    setPage(1);
+  }
+  const shown =
+    page === 0
+      ? monthly.slice(0, 6)
+      : expenses.filter(
+          (e) =>
+            (!filter || filter === (e.category || "Other")) &&
+            (!by || e.payments.some((p) => p.userId === by)) &&
+            e.expenseDate.startsWith(period) &&
+            [e.description, e.notes, e.category]
+              .join(" ")
+              .toLowerCase()
+              .includes(query.trim().toLowerCase()),
+        );
+  const list = (
+    <section className="list">
+      {page === 0 ? (
+        <header>
+          <h2>Recent expenses</h2>
+          <button className="link" onClick={() => browse()}>
+            View all <ArrowRight />
+          </button>
+        </header>
+      ) : (
+        <div className="filters">
+          <label>
+            <Search />
+            <input
+              type="search"
+              placeholder="Search expenses"
+              aria-label="Search expenses"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <select
+            aria-label="Category filter"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          >
+            <option value="">All categories</option>
+            {categories.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+          <select
+            aria-label="Payer filter"
+            value={by}
+            onChange={(e) => setBy(e.target.value)}
+          >
+            <option value="">All payers</option>
+            {people.map((p) => (
+              <option key={p._id} value={p._id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <input
+            aria-label="Month filter"
+            type="month"
+            value={period}
+            onChange={(e) => setPeriod(e.target.value)}
+          />
+          <button className="link" onClick={() => browse()}>
+            Clear
+          </button>
+        </div>
+      )}
+      {page === 1 && (
+        <div className="line tally">
+          <small>{shown.length} expenses</small>
+          <b>{money(sum(shown))}</b>
+        </div>
+      )}
+      {shown.map((e) => {
+        const i = categories.indexOf(e.category || "Other");
+        const Icon = icons[i] || Tag;
+        const multi = e.payments.length > 1;
+        return (
+          <div className="row" key={e._id}>
+            <button
+              className="record"
+              disabled={multi}
+              title={multi ? "Multiple payers · view only" : "Edit expense"}
+              onClick={() => show({ type: "expense", entry: e })}
+            >
+              <span
+                className="tile"
+                style={{ color: colors[i % colors.length] }}
+              >
+                <Icon />
+              </span>
+              <span className="desc">
+                <b>
+                  {e.scheduleId && (
+                    <Repeat2 aria-label="Recurring" className="repeatIcon" />
+                  )}
+                  {e.description}
+                </b>
+                <small>
+                  {e.category || "Other"} · {formatDate(e.expenseDate)}
+                </small>
+              </span>
+              <span className="price">
+                <b>{money(e.amountCents)}</b>
+                <small>
+                  Paid by {e.payments.map((p) => person(p.userId)).join(", ")}
+                </small>
+              </span>
+            </button>
+            <button
+              disabled={multi}
+              className="copy"
+              title="Duplicate expense"
+              aria-label={"Duplicate " + e.description}
+              onClick={() => show({ type: "expense", entry: e, copy: true })}
+            >
+              <Copy />
+            </button>
+          </div>
+        );
+      })}
+      {!shown.length && (
+        <div className="empty">
+          <ReceiptText />
+          <b>
+            {page === 0 ? "No expenses this month" : "No matching expenses"}
+          </b>
+          <button
+            className="link"
+            onClick={() =>
+              page === 1 && expenses.length
+                ? browse()
+                : show({ type: "expense" })
+            }
+          >
+            {page === 1 && expenses.length ? "Clear filters" : "Add an expense"}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+  const outstanding = (
+    <section>
+      <header>
+        <h2>Balances</h2>
+        <small>All time</small>
+      </header>
+      {debts.map((t) => (
+        <div className="debt" key={t.from + t.to}>
+          <span>
+            <b>{person(t.from)}</b> owes <b>{person(t.to)}</b>
+            <strong>{money(t.amount)}</strong>
+          </span>
+          <button
+            className="secondary"
+            onClick={() => show({ type: "settle", transfer: t })}
+          >
+            Settle up
+          </button>
+        </div>
+      ))}
+      {!debts.length && (
+        <p className="clear">
+          <CheckCircle2 /> All settled up
+        </p>
+      )}
+      <button
+        className="link alertLink"
+        onClick={() => show({ type: "alerts" })}
+      >
+        Balance alerts ·{" "}
+        {home.alerts?.thresholdCents != null
+          ? "Above " + money(home.alerts.thresholdCents)
+          : "Off"}
+      </button>
+    </section>
+  );
+  const breakdown = (
+    <section>
+      <header>
+        <h2>By category</h2>
+        <small>{current.toLocaleDateString("en-CA", { month: "long" })}</small>
+      </header>
+      <div className="breakdown">
+        <div
+          className="ring"
+          style={{
+            background: gradient
+              ? "conic-gradient(" + gradient + ")"
+              : "var(--line)",
+          }}
+        >
+          <span>
+            <b>{groups.length}</b>
+            <small>{groups.length === 1 ? "category" : "categories"}</small>
+          </span>
+        </div>
+        <div className="legend">
+          {groups.map((g) => (
+            <button key={g.name} onClick={() => browse(g.name, month)}>
+              <i style={{ background: g.color }} />
+              {g.name}
+              <b>{money(g.value)}</b>
+            </button>
+          ))}
+          {!total && <small>Your monthly breakdown will appear here.</small>}
+        </div>
+      </div>
+    </section>
+  );
+  return (
+    <div className="app" data-dark={dark}>
+      <div className="top">
+        <div className="bar">
+          {brand}
+          <nav>
+            {tabs.map((t, i) => {
+              const Icon = navIcons[i];
+              return (
+                <button
+                  key={t}
+                  aria-current={page === i ? "page" : undefined}
+                  onClick={() => (i === 1 ? browse() : setPage(i))}
+                >
+                  <Icon />
+                  {t}
+                </button>
+              );
+            })}
+          </nav>
+          <AlertBell
+            home={home}
+            people={people}
+            open={() => show({ type: "alerts" })}
+          />
+          {theme}
+          <button
+            className="primary add"
+            disabled={busy}
+            onClick={() => show({ type: "expense" })}
+          >
+            <Plus /> Add expense
+          </button>
+        </div>
+      </div>
+      <main>
+        {!panel && warning}
+        {!panel && (
+          <AlertBanner
+            home={home}
+            people={people}
+            open={() => show({ type: "alerts" })}
+          />
+        )}
+        <div className="heading">
+          <h1>{page === 0 ? home.name : tabs[page]}</h1>
+          {page === 0 ? (
+            <div className="month">
+              <button aria-label="Previous month" onClick={() => step(-1)}>
+                <ChevronLeft />
+              </button>
+              <button
+                title="Return to this month"
+                onClick={() => setMonth(today().slice(0, 7))}
+              >
+                <CalendarDays />
+                {current.toLocaleDateString("en-CA", {
+                  month: "long",
+                  year: "numeric",
+                })}
+              </button>
+              <button aria-label="Next month" onClick={() => step(1)}>
+                <ChevronRight />
+              </button>
+            </div>
+          ) : (
+            <small>{home.name} · CAD</small>
+          )}
+        </div>
+        {page === 0 && (
+          <>
+            <div className="hero">
+              <span>Household spending</span>
+              <div>
+                {money(total)} <small>CAD</small>
+              </div>
+              <button onClick={() => browse("", month)}>
+                {monthly.length} {monthly.length === 1 ? "expense" : "expenses"}{" "}
+                <ArrowRight />
+              </button>
+            </div>
+            <div className="columns">
+              {list}
+              <aside>
+                {outstanding}
+                {breakdown}
+                {schedules.some((s) => s.next && !s.paused) && (
+                  <section>
+                    <header>
+                      <h2>Upcoming payments</h2>
+                      <button className="link" onClick={() => setPage(4)}>
+                        Manage <ArrowRight />
+                      </button>
+                    </header>
+                    {schedules
+                      .filter((s) => s.next && !s.paused)
+                      .slice(0, 3)
+                      .map((s) => (
+                        <div className="debt" key={s._id}>
+                          <span>
+                            {s.template.description}
+                            <small>{formatDate(s.next)}</small>
+                          </span>
+                          <b>{money(s.template.amountCents)}</b>
+                        </div>
+                      ))}
+                  </section>
+                )}
+              </aside>
+            </div>
+          </>
+        )}
+        {page === 1 && list}
+        {page === 4 && (
+          <section className="schedules">
+            <header>
+              <h2>Recurring payments</h2>
+              <button
+                className="secondary"
+                onClick={() => show({ type: "expense", recurring: true })}
+              >
+                <Plus />
+                New schedule
+              </button>
+            </header>
+            <p>
+              Expenses post automatically on their due dates. No money is
+              transferred.
+            </p>
+            {!schedules.length && (
+              <div className="empty">
+                <Repeat2 />
+                <b>No recurring payments yet</b>
+                <small>
+                  Schedule rent, subscriptions or other regular bills.
+                </small>
+              </div>
+            )}
+            {schedules.map((s) => (
+              <div className="schedule" key={s._id}>
+                <div className="line">
+                  <span className="tile">
+                    <Repeat2 />
+                  </span>
+                  <b>
+                    {s.template.description}
+                    <small>
+                      {s.frequency} · {s.template.category} · Paid by{" "}
+                      {person(s.template.payments[0].userId)}
+                    </small>
+                  </b>
+                  <strong>{money(s.template.amountCents)}</strong>
+                </div>
+                <div className="line">
+                  <small>
+                    {!s.next
+                      ? "Completed"
+                      : s.paused
+                        ? "Paused · Missed payments will be skipped"
+                        : "Next " + formatDate(s.next)}
+                    {s.until && s.next ? " · Ends " + formatDate(s.until) : ""}
+                  </small>
+                  <div className="actions">
+                    {s.next && (
+                      <>
+                        <button
+                          className="link"
+                          disabled={busy}
+                          onClick={() =>
+                            show({
+                              type: "expense",
+                              entry: s.template,
+                              schedule: s,
+                            })
+                          }
+                        >
+                          Edit
+                        </button>
+                        <button
+                          className="link"
+                          disabled={busy}
+                          onClick={() =>
+                            save(
+                              () =>
+                                apiRequest(
+                                  "/schedules/" + home._id + "/" + s._id,
+                                  {
+                                    method: "PATCH",
+                                    json: {
+                                      version: s.version,
+                                      paused: !s.paused,
+                                    },
+                                  },
+                                ),
+                              s.paused ? "Schedule resumed" : "Schedule paused",
+                            )
+                          }
+                        >
+                          {s.paused ? "Resume" : "Pause"}
+                        </button>
+                      </>
+                    )}
+                    <button
+                      className="error"
+                      disabled={busy}
+                      onClick={() => show({ type: "stop", schedule: s })}
+                    >
+                      {s.next ? "Stop" : "Remove"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </section>
+        )}
+        {page === 2 && (
+          <div className="columns">
+            {outstanding}
+            <section>
+              <header>
+                <h2>Repayment history</h2>
+              </header>
+              {repayments.map((e) => (
+                <div className="debt" key={e._id}>
+                  <span>
+                    {person(e.payments[0].userId)} <MoveRight />{" "}
+                    {person(e.shares.find((s) => s.owedCents)!.userId)}
+                    <small>{formatDate(e.expenseDate)}</small>
+                  </span>
+                  <b>{money(e.amountCents)}</b>
+                  <button
+                    aria-label="Remove repayment"
+                    onClick={() => show({ type: "undo", entry: e })}
+                  >
+                    <Trash2 />
+                  </button>
+                </div>
+              ))}
+              {!repayments.length && <p>No repayments yet.</p>}
+            </section>
+          </div>
+        )}
+        {page === 3 && (
+          <div className="columns">
+            <section>
+              <header>
+                <h2>{home.name}</h2>
+                <button
+                  className="link"
+                  onClick={() => show({ type: "settings" })}
+                >
+                  <Pencil />
+                  Edit household
+                </button>
+              </header>
+              {people.map((p) => (
+                <div className="debt" key={p._id}>
+                  <span>{p.name}</span>
+                  <b>{defaults[p._id]}%</b>
+                </div>
+              ))}
+              <p>Default split for new expenses · CAD</p>
+              <p>
+                {local ? "Local file on this server" : "MongoDB"} · Shared
+                access
+              </p>
+              <button
+                className="link alertLink"
+                onClick={() => show({ type: "alerts" })}
+              >
+                Manage balance alerts
+              </button>
+              {homes.length > 1 && (
+                <label>
+                  Switch household
+                  <select
+                    value={home._id}
+                    onChange={(e) => {
+                      localStorage.setItem("home", e.target.value);
+                      location.assign("/");
+                    }}
+                  >
+                    {homes.map((h) => (
+                      <option key={h._id} value={h._id}>
+                        {h.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </section>
+            <section>
+              <header>
+                <h2>Categories</h2>
+              </header>
+              <div className="chips">
+                {categories.map((c) => (
+                  <small key={c}>{c}</small>
+                ))}
+              </div>
+            </section>
+          </div>
+        )}
+        {entries.some((e) => e.currency !== "CAD") && (
+          <p>
+            Only CAD transactions are shown. Other currencies are preserved
+            separately.
+          </p>
+        )}
+      </main>
+      {notice && (
+        <div className="toast" role="status">
+          <CheckCircle2 />
+          {notice}
+        </div>
+      )}
+      {panel && (
+        <Modal
+          key={panel.type + ("copy" in panel ? String(panel.copy) : "")}
+          title={
+            panel.type === "alerts"
+              ? "Balance alerts"
+              : panel.type === "stop"
+                ? "Remove schedule?"
+                : panel.type === "expense" && panel.schedule
+                  ? "Edit recurring payment"
+                  : panel.type === "expense" && panel.recurring
+                    ? "New recurring payment"
+                    : panel.type === "settings"
+                      ? "Edit household"
+                      : panel.type === "settle"
+                        ? "Settle up"
+                        : panel.type === "undo"
+                          ? "Remove repayment?"
+                          : panel.copy
+                            ? "Duplicate expense"
+                            : panel.entry
+                              ? "Edit expense"
+                              : "Add expense"
+          }
+          close={() => show()}
+        >
+          {panel.type === "alerts" ? (
+            <Alerts {...common} />
+          ) : panel.type === "stop" ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                save(
+                  () =>
+                    apiRequest(
+                      "/schedules/" + home._id + "/" + panel.schedule._id,
+                      {
+                        method: "DELETE",
+                        json: { version: panel.schedule.version },
+                      },
+                    ),
+                  "Schedule removed",
+                );
+              }}
+            >
+              <p>
+                Remove the schedule for {panel.schedule.template.description}?
+                Previously recorded expenses will stay in your history.
+              </p>
+              <button className="secondary error" disabled={busy}>
+                Remove schedule
+              </button>
+            </form>
+          ) : panel.type === "settings" ? (
+            settings
+          ) : panel.type === "settle" ? (
+            <Settle {...common} transfer={panel.transfer} />
+          ) : panel.type === "undo" ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                save(() => deleteExpense(panel.entry._id), "Repayment removed");
+              }}
+            >
+              <p>
+                This reverses the {money(panel.entry.amountCents)} repayment.
+              </p>
+              <button className="secondary error" disabled={busy}>
+                Remove repayment
+              </button>
+            </form>
+          ) : (
+            <Editor
+              {...common}
+              entries={expenses}
+              entry={panel.entry}
+              copy={panel.copy}
+              schedule={panel.schedule}
+              recurring={panel.recurring}
+              duplicate={() => show({ ...panel, copy: true })}
+            />
+          )}
+          {warning}
+        </Modal>
+      )}
+    </div>
+  );
+}
