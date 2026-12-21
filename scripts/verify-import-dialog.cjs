@@ -272,6 +272,47 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     await dialog.waitFor({state:"hidden"});
     assert.match(await mixed.innerText(),/Linked.*80\.00/);
     assert.match(await page.locator(".financeTotals").innerText(),/200\.00/);
+    // Populate a prior year and a negative savings month in the disposable database.
+    const api=base+"/api/statements?month=2026-04";
+    const data=await (await page.request.get(api)).json();
+    const account=data.accounts.find(a=>a.name==="Day to day").id;
+    let revision=data.revision;
+    for(const [date,kind,cents] of [["2026-03-01","Expense",54000],["2026-02-01","Income",-112000],["2026-02-02","Expense",89000],["2025-04-01","Expense",8000],["2025-03-01","Expense",9000],["2025-02-01","Expense",13000]]){
+      const res=await page.request.post(api,{headers:{origin:base},data:{revision,finance:{transaction:{date,account,kind,cents,merchant:kind==="Income"?"Employer":"Store",allocations:[{category:kind==="Income"?"Employment":"Dining",cents:Math.abs(cents)}]}}}});
+      assert.equal(res.status(),200);
+      revision=(await res.json()).revision;
+    }
+    await button("Dashboard").click();
+    const summary=page.locator(".kpiGrid");
+    assert.match(await summary.innerText(),/1,234\.56/);
+    assert.match(await summary.innerText(),/1,034\.56/);
+    assert.match(await summary.innerText(),/83\.8%/);
+    await page.locator(".rankLine").filter({hasText:"Groceries"}).click();
+    assert.match(await mixed.innerText(),/80\.00 allocated/);
+    await button("Reports").click();
+    await button("12 months").click();
+    assert.equal(await page.locator(".flowPlot button").count(),12);
+    await button("Previous chart month").click();
+    assert.match(await page.locator(".flowReadout").innerText(),/-\$540\.00/);
+    await button("Next chart month").click();
+    for(const width of [320,375,1280]){
+      await page.setViewportSize({width,height:720});
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      if(process.env.TEST_REPORT_PREVIEW)await page.screenshot({path:process.env.TEST_REPORT_PREVIEW+width+".png",fullPage:true});
+    }
+    await button("3 months").click();
+    assert.equal(await page.locator(".flowPlot button").count(),3);
+    assert.match(await page.locator(".comparisonGrid").innerText(),/300\.00/);
+    await page.locator(".flowPlot button").nth(1).click();
+    assert.match(await page.locator(".flowReadout").innerText(),/-\$540\.00/);
+    await page.locator(".rankLine").filter({hasText:"Dining"}).click();
+    await dialog.getByRole("button",{name:/Mar.*540\.00/}).click();
+    assert.equal(await month.inputValue(),"2026-03");
+    await page.locator(".financeRow").filter({hasText:"Store"}).waitFor();
+    await page.reload();
+    await button("Reports").click();
+    await page.getByLabel("Financial account").selectOption({label:"Day to day"});
+    await page.locator(".rankLine").filter({hasText:"Mixed purchase"}).click();
     await mixed.click();
     await button("View shared expense").click();
     await dialog.getByText(/Linked statement/).waitFor();
@@ -285,6 +326,7 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     await button("Confirm deletion").click();
     await dialog.waitFor({state:"hidden"});
     await workspace.selectOption("finance");
+    await button("Transactions").click();
     await mixed.waitFor();
     console.log("Full purchase, partial link, navigation and independent deletion passed");
     await page.reload();

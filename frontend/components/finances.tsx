@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import {
   ArrowRightLeft,
+  ChartColumn,
+  LayoutDashboard,
   Landmark,
   ListFilter,
   Plus,
@@ -24,6 +26,8 @@ import { Review, recommend, type Props } from "./transaction-review";
 import { Upload, type Commit } from "./upload-csv";
 import { AccountEditor, TransactionEditor } from "./finance-editor";
 import { Modal } from "./forms";
+import { FinancialReports } from "./financial-reports";
+import { contribution, type Drill } from "@/lib/financial-report";
 
 type Input = Omit<Props, "busy" | "commit"> & {
   setBox: (b: Inbox) => void;
@@ -33,6 +37,7 @@ type Input = Omit<Props, "busy" | "commit"> & {
   month: string;
   setMonth: (month: string) => void;
   viewExpense: (id: string) => void;
+  colors: string[];
 };
 type Item = Line & {
   sharedId?: string;
@@ -41,11 +46,12 @@ type Item = Line & {
   source: string;
   own?: Row;
 };
-const tabs = ["Transactions", "Accounts", "Rules"];
-const icons = [Wallet, Landmark, ListFilter];
+const tabs = ["Transactions", "Accounts", "Rules", "Dashboard", "Reports"];
+const icons = [Wallet, Landmark, ListFilter, LayoutDashboard, ChartColumn];
 export function Finances(props: Input) {
   const { box, setBox, people, focusRow } = props;
-  const [page, tab] = useState(0);
+  const [page, tab] = useState(focusRow ? 0 : 3);
+  const [drill, setDrill] = useState<Drill>();
   const { month, setMonth } = props;
   const [modal, open] = useState(focusRow ? "edit" : "");
   const [id, pick] = useState(focusRow);
@@ -95,6 +101,7 @@ export function Finances(props: Input) {
     if (!busy) open("");
   };
   function reset() {
+    setDrill(undefined);
     search("");
     setKind("");
     show(50);
@@ -161,7 +168,9 @@ export function Finances(props: Input) {
   const own = box.rows.filter(
     (r) => !account || account === "mine" || r.account === account,
   );
-  const others = shared.filter((a) => !account || a.id === account);
+  const others = shared.filter(
+    (a) => !account || account === "others" || a.id === account,
+  );
   const items: Item[] = own
     .filter((r) => r.date.startsWith(month))
     .map((r) => ({
@@ -185,6 +194,7 @@ export function Finances(props: Input) {
   const visible = items
     .filter(
       (r) =>
+        (!drill || contribution(r, drill) !== null) &&
         (!kind || kind === r.kind) &&
         [r.merchant, r.source, ...(r.allocations ?? []).map((a) => a.category)]
           .join(" ")
@@ -235,15 +245,18 @@ export function Finances(props: Input) {
         </div>
       </div>
       <nav>
-        {tabs.map((t, i) => {
+        {[3, 0, 4, 1, 2].map((i) => {
+          const t = tabs[i];
           const Icon = icons[i];
           return (
             <button
               key={t}
               aria-current={page === i ? "page" : undefined}
               onClick={() => {
+                if (i === 0) reset();
                 tab(i);
                 tell("");
+                window.scrollTo(0, 0);
               }}
             >
               <Icon />
@@ -258,7 +271,7 @@ export function Finances(props: Input) {
           Shared account data is unavailable. Totals may be incomplete.
         </p>
       )}
-      {page === 0 && (
+      {(page === 0 || page === 3 || page === 4) && (
         <>
           <div className="financeScope">
             <select
@@ -271,6 +284,9 @@ export function Finances(props: Input) {
             >
               <option value="">All visible accounts</option>
               <option value="mine">My accounts</option>
+              {!!shared.length && (
+                <option value="others">Shared with me</option>
+              )}
               {box.accounts.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.name}
@@ -291,135 +307,188 @@ export function Finances(props: Input) {
               }}
             />
           </div>
-          {box.month !== month ? (
-            <p role="status">Loading transactions…</p>
+          {page !== 0 ? (
+            <FinancialReports
+              month={month}
+              account={account}
+              reports={page === 4}
+              revision={box.revision}
+              palette={
+                new Map(
+                  options.map((name, i) => [
+                    name,
+                    props.colors[i % props.colors.length],
+                  ]),
+                )
+              }
+              openReports={() => tab(4)}
+              browse={(date, detail, targetKind) => {
+                reset();
+                setMonth(date);
+                setDrill(detail);
+                setKind(targetKind ?? "");
+                tab(0);
+                window.scrollTo(0, 0);
+              }}
+            />
           ) : (
-            <div className="financeTotals">
-              {[
-                ["Income", sums.income],
-                ["Spending", sums.spending],
-                ["Net", sums.income - sums.spending],
-              ].map(([label, n]) => (
-                <section key={label}>
-                  <small>{label}</small>
-                  <strong>{money(Number(n))}</strong>
-                </section>
-              ))}
-            </div>
-          )}
-          <small>
-            Monthly totals in CAD · Refunds reduce spending. Transfers are
-            excluded.
-          </small>
-          {!!sums.credits && (
-            <p>
-              {money(sums.credits)} in unclassified credits excluded from
-              totals.
-            </p>
-          )}
-          {others.some((a) => !a.rows) && (
-            <p>
-              Accounts sharing totals only contribute to the summary. Their
-              transactions stay private.
-            </p>
-          )}
-          <section>
-            <header>
-              <h2>Transactions</h2>
-              <small>{visible.length} visible</small>
-            </header>
-            <div className="pair">
-              <input
-                type="search"
-                aria-label="Search financial transactions"
-                placeholder="Search name or category"
-                value={query}
-                onChange={(e) => {
-                  search(e.target.value);
-                  show(50);
-                }}
-              />
-              <select
-                aria-label="Transaction filter"
-                value={kind}
-                onChange={(e) => {
-                  setKind(e.target.value);
-                  show(50);
-                }}
-              >
-                <option value="">All types</option>
-                {["Expense", "Income", "Transfer", "Refund", "Credit"].map(
-                  (k) => (
-                    <option key={k}>{k}</option>
-                  ),
+            <>
+              {box.month !== month ? (
+                <p role="status">Loading transactions…</p>
+              ) : (
+                <div className="financeTotals">
+                  {[
+                    ["Income", sums.income],
+                    ["Spending", sums.spending],
+                    ["Net", sums.income - sums.spending],
+                  ].map(([label, n]) => (
+                    <section key={label}>
+                      <small>{label}</small>
+                      <strong>{money(Number(n))}</strong>
+                    </section>
+                  ))}
+                </div>
+              )}
+              <small>
+                Monthly totals in CAD · Refunds reduce spending. Transfers are
+                excluded.
+              </small>
+              {!!sums.credits && (
+                <p>
+                  {money(sums.credits)} in unclassified credits excluded from
+                  totals.
+                </p>
+              )}
+              {others.some((a) => !a.rows) && (
+                <p>
+                  Accounts sharing totals only contribute to the summary. Their
+                  transactions stay private.
+                </p>
+              )}
+              <section>
+                <header>
+                  <h2>Transactions</h2>
+                  <small>{visible.length} visible</small>
+                </header>
+                {drill && (
+                  <div className="reportNote">
+                    {drill.type} · {drill.name} ·{" "}
+                    {money(
+                      visible.reduce(
+                        (sum, r) => sum + (contribution(r, drill) ?? 0),
+                        0,
+                      ),
+                    )}{" "}
+                    <button
+                      className="link"
+                      onClick={() => setDrill(undefined)}
+                    >
+                      Clear filter
+                    </button>
+                  </div>
                 )}
-              </select>
-            </div>
-            {box.month === month && !visible.length && (
-              <div className="empty">
-                <Wallet />
-                <b>
-                  {!box.accounts.length && !shared.length
-                    ? "Add an account or import a statement"
-                    : "No visible transactions this month"}
-                </b>
-              </div>
-            )}
-            {visible.slice(0, limit).map((r, i) => (
-              <button
-                key={r.own?.id ?? i}
-                className="financeRow"
-                onClick={() => {
-                  if (r.own) {
-                    pick(r.own.id);
-                    open("edit");
-                  } else {
-                    inspect(r);
-                    open("detail");
-                  }
-                }}
-              >
-                <span>
-                  <b>{r.merchant}</b>
-                  <small>
-                    {r.date} · {r.source}
-                  </small>
-                  <small>
-                    {r.kind === "Credit" ? "Credit · needs review" : r.kind}
-                    {r.allocations?.length
-                      ? " · " + r.allocations.map((a) => a.category).join(", ")
-                      : r.kind === "Expense"
-                        ? " · Uncategorized"
-                        : ""}
-                    {r.own?.expense && " · Linked " + money(r.own.shared!)}
-                    {r.own?.counterpart
-                      ? " · Matched"
-                      : r.kind !== "Transfer" && payment(r)
-                        ? " · Possible transfer"
-                        : ""}
-                  </small>
-                </span>
-                <b
-                  className={
-                    r.kind === "Transfer"
-                      ? ""
-                      : r.cents < 0
-                        ? "expense-credit"
-                        : ""
-                  }
-                >
-                  {r.kind === "Transfer" && <ArrowRightLeft />}
-                  {r.cents < 0 ? "+" : "−"}
-                  {money(Math.abs(r.cents))}
-                </b>
-              </button>
-            ))}
-            {visible.length > limit && (
-              <button className="link" onClick={() => show(limit + 50)}>
-                Show more
-              </button>
-            )}
-          </section>
+                <div className="pair">
+                  <input
+                    type="search"
+                    aria-label="Search financial transactions"
+                    placeholder="Search name or category"
+                    value={query}
+                    onChange={(e) => {
+                      search(e.target.value);
+                      show(50);
+                    }}
+                  />
+                  <select
+                    aria-label="Transaction filter"
+                    value={kind}
+                    onChange={(e) => {
+                      setKind(e.target.value);
+                      show(50);
+                    }}
+                  >
+                    <option value="">All types</option>
+                    {["Expense", "Income", "Transfer", "Refund", "Credit"].map(
+                      (k) => (
+                        <option key={k}>{k}</option>
+                      ),
+                    )}
+                  </select>
+                </div>
+                {box.month === month && !visible.length && (
+                  <div className="empty">
+                    <Wallet />
+                    <b>
+                      {!box.accounts.length && !shared.length
+                        ? "Add an account or import a statement"
+                        : "No visible transactions this month"}
+                    </b>
+                  </div>
+                )}
+                {visible.slice(0, limit).map((r, i) => (
+                  <button
+                    key={r.own?.id ?? i}
+                    className="financeRow"
+                    onClick={() => {
+                      if (r.own) {
+                        pick(r.own.id);
+                        open("edit");
+                      } else {
+                        inspect(r);
+                        open("detail");
+                      }
+                    }}
+                  >
+                    <span>
+                      <b>{r.merchant}</b>
+                      <small>
+                        {r.date} · {r.source}
+                      </small>
+                      <small>
+                        {r.kind === "Credit" ? "Credit · needs review" : r.kind}
+                        {r.allocations?.length
+                          ? " · " +
+                            r.allocations.map((a) => a.category).join(", ")
+                          : r.kind === "Expense"
+                            ? " · Uncategorized"
+                            : ""}
+                        {r.own?.expense && " · Linked " + money(r.own.shared!)}
+                        {r.own?.counterpart
+                          ? " · Matched"
+                          : r.kind !== "Transfer" && payment(r)
+                            ? " · Possible transfer"
+                            : ""}
+                      </small>
+                    </span>
+                    <b
+                      className={
+                        r.kind === "Transfer"
+                          ? ""
+                          : r.cents < 0
+                            ? "expense-credit"
+                            : ""
+                      }
+                    >
+                      {r.kind === "Transfer" && <ArrowRightLeft />}
+                      {r.cents < 0 ? "+" : "−"}
+                      {money(Math.abs(r.cents))}
+                      {drill?.type === "Category" &&
+                        Math.abs(contribution(r, drill)!) !==
+                          Math.abs(r.cents) && (
+                          <small>
+                            {money(contribution(r, drill)!)} allocated
+                          </small>
+                        )}
+                    </b>
+                  </button>
+                ))}
+                {visible.length > limit && (
+                  <button className="link" onClick={() => show(limit + 50)}>
+                    Show more
+                  </button>
+                )}
+              </section>
+            </>
+          )}
         </>
       )}
       {page === 1 && (

@@ -1,5 +1,10 @@
 import { collections, store } from "./finance-store";
-import { page, related, sharedAccounts } from "./finance-queries";
+import {
+  page,
+  related,
+  sharedAccounts,
+  financialReport,
+} from "./finance-queries";
 import mongoose from "mongoose";
 import { randomUUID } from "node:crypto";
 import { connect } from "@server/db/hosted";
@@ -274,6 +279,17 @@ export async function statements(subject: string, request: Request) {
       if (request.method === "GET") {
         const result = await session.withTransaction(
           async () => {
+            if (params.has("report")) {
+              check(month && month >= "1002-01", "Select a month.");
+              return financialReport(
+                db,
+                session,
+                owner,
+                home.members.map((m) => String(m.userId)),
+                month,
+                params.get("scope") ?? "",
+              );
+            }
             if (params.has("shared")) {
               const accounts: SharedAccount[] = [];
               for (const m of home.members) {

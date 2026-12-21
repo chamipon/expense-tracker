@@ -788,6 +788,7 @@ export default function Tracker({ householdId }: { householdId?: string }) {
           )}
           {box ? (
             <Finances
+              colors={colors}
               month={selectedMonth}
               setMonth={setFinanceMonth}
               viewExpense={(id) => {

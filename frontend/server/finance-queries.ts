@@ -1,3 +1,8 @@
+import {
+  shiftMonth,
+  type ReportData,
+  type Group,
+} from "@/lib/financial-report";
 import type { mongo } from "mongoose";
 import type { Inbox, Row } from "@/lib/imports";
 import { kindOf, type SharedAccount, type Totals } from "@/lib/finance";
@@ -96,62 +101,12 @@ export async function sharedAccounts(
     )
     .toArray();
   if (!allowed.length) return [];
-  const kind = {
-    $ifNull: [
-      "$kind",
-      {
-        $cond: [
-          { $gt: ["$cents", 0] },
-          "Expense",
-          { $cond: [{ $eq: ["$state", "refund"] }, "Refund", "Credit"] },
-        ],
-      },
-    ],
-  };
-  const totals = await rows
-    .aggregate<Totals & { _id: { account: string; month: string } }>(
-      [
-        { $match: { owner, account: { $in: allowed.map((a) => a.id) } } },
-        {
-          $project: {
-            month: { $substrBytes: ["$date", 0, 7] },
-            account: 1,
-            cents: 1,
-            kind,
-          },
-        },
-        {
-          $group: {
-            _id: { account: "$account", month: "$month" },
-            income: {
-              $sum: {
-                $cond: [
-                  { $eq: ["$kind", "Income"] },
-                  { $multiply: [-1, "$cents"] },
-                  0,
-                ],
-              },
-            },
-            spending: {
-              $sum: {
-                $cond: [{ $in: ["$kind", ["Expense", "Refund"]] }, "$cents", 0],
-              },
-            },
-            credits: {
-              $sum: {
-                $cond: [
-                  { $eq: ["$kind", "Credit"] },
-                  { $multiply: [-1, "$cents"] },
-                  0,
-                ],
-              },
-            },
-          },
-        },
-      ],
-      { session },
-    )
-    .toArray();
+  const totals = await monthlyTotals(
+    db,
+    owner,
+    session,
+    allowed.map((a) => a.id),
+  );
   const details = allowed
     .filter((a) => a.visibility === "Shared")
     .map((a) => a.id);
@@ -198,4 +153,229 @@ export async function sharedAccounts(
             }))
         : undefined,
   }));
+}
+async function monthlyTotals(
+  db: mongo.Db,
+  owner: string,
+  session: mongo.ClientSession,
+  ids: string[],
+  bounds: { date?: { $gte: string; $lt: string } } = {},
+) {
+  return collections(db)
+    .rows.aggregate<Totals & { _id: { account: string; month: string } }>(
+      [
+        { $match: { owner, account: { $in: ids }, ...bounds } },
+        {
+          $project: {
+            month: { $substrBytes: ["$date", 0, 7] },
+            account: 1,
+            cents: 1,
+            kind,
+          },
+        },
+        {
+          $group: {
+            _id: { account: "$account", month: "$month" },
+            income: {
+              $sum: {
+                $cond: [
+                  { $eq: ["$kind", "Income"] },
+                  { $multiply: [-1, "$cents"] },
+                  0,
+                ],
+              },
+            },
+            spending: {
+              $sum: {
+                $cond: [{ $in: ["$kind", ["Expense", "Refund"]] }, "$cents", 0],
+              },
+            },
+            credits: {
+              $sum: {
+                $cond: [
+                  { $eq: ["$kind", "Credit"] },
+                  { $multiply: [-1, "$cents"] },
+                  0,
+                ],
+              },
+            },
+          },
+        },
+      ],
+      { session },
+    )
+    .toArray();
+}
+const kind = {
+  $ifNull: [
+    "$kind",
+    {
+      $cond: [
+        { $gt: ["$cents", 0] },
+        "Expense",
+        { $cond: [{ $eq: ["$state", "refund"] }, "Refund", "Credit"] },
+      ],
+    },
+  ],
+};
+
+export async function financialReport(
+  db: mongo.Db,
+  session: mongo.ClientSession,
+  viewer: string,
+  members: string[],
+  month: string,
+  scope: string,
+) {
+  const result: ReportData = { months: {}, groups: [], limited: false };
+  const { accounts, rows } = collections(db);
+  const end = month + "-32";
+  for (const owner of members) {
+    const mine = owner === viewer;
+    if ((scope === "mine" && !mine) || (scope === "others" && mine)) continue;
+    const allowed = await accounts
+      .find(
+        {
+          owner,
+          ...(mine ? {} : { visibility: { $in: ["Shared", "Shared totals"] } }),
+        },
+        { session, projection: { id: 1, visibility: 1 } },
+      )
+      .toArray();
+    const selected = allowed.filter(
+      (a) => !scope || scope === "mine" || scope === "others" || scope === a.id,
+    );
+    if (!selected.length) continue;
+    const totals = await monthlyTotals(
+      db,
+      owner,
+      session,
+      selected.map((a) => a.id),
+      { date: { $gte: shiftMonth(month, -23) + "-01", $lt: end } },
+    );
+    for (const t of totals) {
+      const m = (result.months[t._id.month] ??= {
+        income: 0,
+        spending: 0,
+        credits: 0,
+      });
+      m.income += t.income;
+      m.spending += t.spending;
+      m.credits += t.credits;
+    }
+    // Narrow the account list before looking at merchant names or allocations.
+    const ids = selected
+      .filter((a) => mine || a.visibility === "Shared")
+      .map((a) => a.id);
+    if (ids.length !== selected.length) result.limited = true;
+    if (!ids.length) continue;
+    const amounts = await rows
+      .aggregate<Group>(
+        [
+          {
+            $match: {
+              owner,
+              account: { $in: ids },
+              date: { $gte: shiftMonth(month, -11) + "-01", $lt: end },
+            },
+          },
+          {
+            $project: {
+              month: { $substrBytes: ["$date", 0, 7] },
+              kind,
+              cents: 1,
+              merchant: 1,
+              allocations: 1,
+            },
+          },
+          { $match: { kind: { $in: ["Expense", "Refund", "Income"] } } },
+          {
+            $project: {
+              month: 1,
+              entries: {
+                $cond: [
+                  { $eq: ["$kind", "Income"] },
+                  [
+                    {
+                      type: "Income source",
+                      name: "$merchant",
+                      value: { $multiply: [-1, "$cents"] },
+                    },
+                  ],
+                  {
+                    $concatArrays: [
+                      [
+                        {
+                          type: "Merchant",
+                          name: "$merchant",
+                          value: "$cents",
+                        },
+                      ],
+                      {
+                        $cond: [
+                          {
+                            $gt: [
+                              { $size: { $ifNull: ["$allocations", []] } },
+                              0,
+                            ],
+                          },
+                          {
+                            $map: {
+                              input: "$allocations",
+                              as: "part",
+                              in: {
+                                type: "Category",
+                                name: "$$part.category",
+                                value: {
+                                  $cond: [
+                                    { $eq: ["$kind", "Refund"] },
+                                    { $multiply: [-1, "$$part.cents"] },
+                                    "$$part.cents",
+                                  ],
+                                },
+                              },
+                            },
+                          },
+                          [
+                            {
+                              type: "Category",
+                              name: "Uncategorized",
+                              value: "$cents",
+                            },
+                          ],
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+          { $unwind: "$entries" },
+          {
+            $group: {
+              _id: {
+                month: "$month",
+                type: "$entries.type",
+                name: "$entries.name",
+              },
+              value: { $sum: "$entries.value" },
+            },
+          },
+          {
+            $project: {
+              _id: 0,
+              month: "$_id.month",
+              name: "$_id.name",
+              type: "$_id.type",
+              value: 1,
+            },
+          },
+        ],
+        { session },
+      )
+      .toArray();
+    for (const amount of amounts) result.groups.push(amount);
+  }
+  return result;
 }

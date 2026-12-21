@@ -1,0 +1,361 @@
+.moneyReport {
+  --income: #17957e;
+  --out: #5686e4;
+  --net: #8853bf;
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+[data-dark="true"] .moneyReport {
+  --net: #d6adff;
+  --income: #3fbca4;
+  --out: #79a9fa;
+}
+.reportRange,
+.rangeSwitch,
+.flowKey,
+.flowKey span,
+.kpiGrid small,
+.flowReadout {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.reportRange {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.rangeSwitch {
+  padding: 4px;
+  gap: 2px;
+  background: var(--line);
+  border-radius: 12px;
+}
+.rangeSwitch button {
+  padding: 7px 13px;
+  font-size: 13px;
+}
+.rangeSwitch button[aria-pressed="true"] {
+  background: var(--card);
+  color: var(--blue);
+  box-shadow: 0 2px 4px #16233f0e;
+}
+.kpiGrid,
+.reportColumns {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.kpiGrid section {
+  padding: 20px;
+}
+.kpiGrid small {
+  font-weight: 550;
+}
+.kpiGrid section:nth-child(1) svg {
+  color: var(--income);
+}
+.kpiGrid section:nth-child(2) svg {
+  color: var(--out);
+}
+.kpiGrid section:nth-child(3) {
+  background: var(--soft);
+  color: var(--blue);
+}
+.kpiGrid section:nth-child(3) svg {
+  color: var(--net);
+}
+.kpiGrid strong {
+  display: block;
+  font-size: clamp(19px, 2.3vw, 30px);
+  letter-spacing: -0.04em;
+  margin-top: 7px;
+  overflow-wrap: anywhere;
+}
+.reportNote {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  background: var(--soft);
+  padding: 12px 15px;
+  border-radius: 10px;
+}
+.flowKey {
+  gap: 18px;
+  font-size: 13px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+.flowKey span:before {
+  content: "";
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  background: var(--income);
+}
+.flowKey span:nth-child(2):before {
+  background: var(--out);
+}
+.flowKey span:nth-child(3):before {
+  background: var(--net);
+  height: 3px;
+  width: 16px;
+}
+.flowPlot {
+  position: relative;
+  display: grid;
+  margin: 32px 4px 55px 48px;
+  height: 230px;
+  isolation: isolate;
+}
+.flowAxis {
+  position: absolute;
+  width: 100%;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+.flowAxis small {
+  position: absolute;
+  right: calc(100% + 6px);
+  transform: translateY(-50%);
+  white-space: nowrap;
+  font-size: 11px;
+}
+.flowPlot svg {
+  position: absolute;
+  pointer-events: none;
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  z-index: 1;
+  overflow: visible;
+  stroke: var(--net);
+  stroke-width: 2.5px;
+  stroke-linecap: round;
+}
+.flowPlot button {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.flowPlot button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--out) 10%, transparent);
+  color: var(--blue);
+}
+.flowPlot i,
+.flowPlot em,
+.flowPlot button span {
+  position: absolute;
+  display: block;
+}
+.flowPlot i {
+  width: min(32%, 36px);
+  right: 52%;
+  background: var(--income);
+  border-radius: 4px 4px 0 0;
+}
+.flowPlot i:nth-child(2) {
+  left: 52%;
+  background: var(--out);
+}
+.flowPlot em {
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--net);
+  border: 2px solid var(--card);
+  transform: translate(-50%, -50%);
+  z-index: 2;
+}
+.flowPlot button span {
+  top: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%);
+}
+.flowPlot button span small {
+  display: block;
+  font-size: 10px;
+}
+.flowReadout {
+  width: 100%;
+  justify-content: start;
+  background: var(--soft);
+  padding: 12px 16px;
+  flex-wrap: wrap;
+  text-align: left;
+  font-size: 14px;
+}
+.flowReadout span {
+  font-weight: 450;
+}
+.flowReadout svg {
+  margin-left: auto;
+  color: var(--blue);
+}
+.reportColumns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.rankLine {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  text-align: left;
+  gap: 6px 10px;
+  padding: 10px 4px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.rankLine svg,
+.savingsHistory svg {
+  width: 15px;
+  color: var(--muted);
+}
+.rankTrack {
+  grid-column: 1/-1;
+  height: 7px;
+  background: var(--line);
+  border-radius: 6px;
+}
+.rankTrack i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+}
+.savingsHistory .financeRow {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr auto;
+  padding: 11px 4px;
+  font-size: 14px;
+}
+.savingsHistory .financeRow b {
+  max-width: none;
+  text-align: right;
+}
+.comparisonGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  font-size: 14px;
+  margin-top: 16px;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.comparisonGrid > :nth-child(3n + 1) {
+  text-align: left;
+}
+.comparisons header {
+  flex-wrap: wrap;
+}
+@media (max-width: 840px) {
+  .kpiGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px;
+  }
+  .kpiGrid section {
+    padding: 14px;
+  }
+  .kpiGrid strong {
+    font-size: clamp(16px, 4.6vw, 22px);
+  }
+  .reportColumns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .flowPlot {
+    height: 175px;
+    margin-left: 36px;
+    margin-right: 0;
+  }
+  .flowKey {
+    gap: 9px;
+    font-size: 11px;
+  }
+  .flowKey span {
+    gap: 4px;
+  }
+  .flowPlot button {
+    font-size: 11px;
+  }
+  .flowPlot[data-year="true"] button:nth-last-child(even) span {
+    visibility: hidden;
+  }
+  .flowPlot[data-year="true"] button span {
+    font-size: 10px;
+  }
+  .flowPlot em {
+    width: 8px;
+    height: 8px;
+  }
+  .flowPlot .flowAxis small {
+    font-size: 10px;
+  }
+  .flowReadout {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    font-size: 13px;
+    padding: 10px;
+  }
+  .flowReadout span {
+    grid-row: 2;
+    grid-column: 1/-1;
+  }
+  .comparisonGrid {
+    font-size: 12px;
+    gap: 10px 5px;
+  }
+  .finances nav {
+    gap: 0;
+  }
+  .finances nav button {
+    padding-inline: 1px;
+  }
+  .rangeSwitch button {
+    padding: 7px 9px;
+  }
+}
+@media (max-width: 360px) {
+  .finances nav button {
+    font-size: 10px;
+  }
+  .flowPlot {
+    margin-left: 31px;
+  }
+  .flowPlot button {
+    font-size: 10px;
+  }
+}
+.flowSelection {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+.flowSelection > button:not(.flowReadout) {
+  flex: none;
+  min-width: 34px;
+  color: var(--blue);
+}
+@media (max-width: 600px) {
+  .flowSelection {
+    margin-inline: -10px;
+    gap: 0;
+  }
+  .flowReadout {
+    min-width: 0;
+    width: auto;
+    flex: 1;
+    gap: 4px;
+  }
+  .flowReadout span {
+    font-size: 12px;
+  }
+  .finances nav button {
+    min-height: 46px;
+  }
+}

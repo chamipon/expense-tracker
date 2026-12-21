@@ -297,6 +297,14 @@ async function run() {
     const settings = {id:"",name:"Personal",type:"Credit card",visibility:"Private"};
     await finance({settings});
     settings.id=box.accounts[0].id;
+    const report=async (client,scope=settings.id)=>{
+      const res=await client(url+"&report=1&scope="+scope);
+      assert.equal(res.status,200);
+      const result=await res.json();
+      // MongoDB groups have no guaranteed order.
+      result.groups.sort((a,b)=>a.month.localeCompare(b.month)||a.type.localeCompare(b.type)||a.name.localeCompare(b.name)||a.value-b.value);
+      return result;
+    };
     await change({account:{...settings,mapping},lines:[lines[0]]});
     const mixed=box.rows.at(-1);
     const transaction = {id:mixed.id,account:settings.id,...lines[0],kind:"Expense",allocations:[
@@ -308,13 +316,20 @@ async function run() {
     await change({decisions:[{...share,id:mixed.id,shared:8000}]});
     assert.equal((await ledger())[0].amountCents,8000);
     assert.equal(box.rows.at(-1).cents,20000);
+    const mineReport=await report(a);
+    assert.equal(mineReport.months["2026-04"].spending,20000);
+    assert.deepEqual(mineReport.groups.filter(g=>g.type==="Category").map(g=>g.value).sort((x,y)=>x-y),[8000,12000]);
+    assert.equal(mineReport.groups.find(g=>g.type==="Merchant").value,20000);
+    assert.deepEqual(await report(b),{groups:[],months:{},limited:false});
     assert.deepEqual(await shared(),[]);
     settings.visibility="Shared totals";
     await finance({settings});
     const totals=await shared();
+    assert.deepEqual(await report(b),{groups:[],months:mineReport.months,limited:true});
     assert.deepEqual(totals,[{id:settings.id,owner:h.members[0].userId,name:"Personal",type:"Credit card",months:{"2026-04":{income:0,spending:20000,credits:0}}}]);
     settings.visibility="Shared";
     await finance({settings});
+    assert.deepEqual(await report(b),mineReport);
     assert.deepEqual((await shared())[0].rows,[{...lines[0],kind:"Expense",allocations:transaction.allocations}]);
     assert.equal((await b(url,{revision:0,finance:{settings}},"POST")).status,400);
     await change({account:{id:settings.id,name:"Personal",mapping},lines:[{...lines[2],cents:-20000}]});
@@ -332,6 +347,16 @@ async function run() {
     await finance({pair:outgoing.id,other:creditRow.id});
     assert.equal(box.rows.at(-1).counterpart,creditRow.id);
     assert.equal((await shared())[0].months["2026-04"].credits,0);
+    assert.equal((await report(a,savings)).months["2026-04"].income,100000);
+    assert.equal((await report(a,savings)).months["2026-04"].spending,0);
+    assert.equal((await report(a,savings)).groups.find(g=>g.type==="Income source").value,100000);
+    assert.deepEqual(await report(b,"others"),mineReport);
+    await finance({transaction:{...salary,merchant:"Reward",cents:-3000,kind:"Refund",allocations:[{category:"Food",cents:3000}]}});
+    const refundReport=await report(a,savings);
+    assert.equal(refundReport.months["2026-04"].spending,-3000);
+    assert.equal(refundReport.groups.find(g=>g.name==="Food").value,-3000);
+    assert.deepEqual(await report(b,savings),{months:{},groups:[],limited:false});
+    console.log("Reports, net spending, income sources, allocations and scope privacy passed");
     assert.ok(!JSON.stringify(await shared()).includes(outgoing.id));
     await finance({unpair:outgoing.id});
     assert.equal(box.rows.at(-1).counterpart,undefined);
