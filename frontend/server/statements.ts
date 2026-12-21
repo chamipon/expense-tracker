@@ -22,6 +22,8 @@ import {
   day,
   privateLabel,
   merchantKey,
+  ruleBatchSize,
+  type RulePreview,
   unseen,
   ruleFor,
   type Inbox,
@@ -334,6 +336,95 @@ export async function statements(subject: string, request: Request) {
             cmd.revision === box.revision,
             "Your inbox changed. Reload before continuing.",
           );
+          if ("finance" in cmd && "applyRule" in cmd.finance) {
+            const input = cmd.finance;
+            const rule = box.financeRules?.find(
+              (r) =>
+                r.match === input.applyRule && r.incoming === input.incoming,
+            );
+            check(rule, "Saved rule not found. Reload and try again.");
+            const ids = input.ids;
+            if (ids !== undefined) {
+              check(
+                Array.isArray(ids) &&
+                  ids.length > 0 &&
+                  ids.length <= ruleBatchSize &&
+                  ids.every((id) => typeof id === "string") &&
+                  new Set(ids).size === ids.length,
+                "Choose transactions from the preview.",
+              );
+            }
+            const { rows } = collections(db);
+            // Recheck eligibility inside the same snapshot as the write. Never
+            // accept a category, amount or owner from the preview client.
+            const candidates = rows
+              .find(
+                {
+                  owner,
+                  manual: { $ne: true },
+                  expense: { $exists: false },
+                  counterpart: { $exists: false },
+                  state: { $in: ["pending", "excluded"] },
+                  "allocations.0": { $exists: false },
+                  cents: rule.incoming ? { $lt: 0 } : { $gt: 0 },
+                  $or: [
+                    { kind: { $exists: false } },
+                    { kind: rule.incoming ? "Credit" : "Expense" },
+                  ],
+                  ...(ids ? { id: { $in: ids } } : {}),
+                },
+                {
+                  session,
+                  projection: {
+                    _id: 0,
+                    id: 1,
+                    date: 1,
+                    merchant: 1,
+                    account: 1,
+                    cents: 1,
+                  },
+                },
+              )
+              .sort({ date: -1 });
+            const matches: RulePreview["matches"] = [];
+            for await (const row of candidates) {
+              if (merchantKey(row.merchant) !== rule.match) continue;
+              if (matches.length === ruleBatchSize)
+                return { matches, more: true };
+              matches.push(row);
+            }
+            if (!ids) return { matches, more: false };
+            check(
+              matches.length === ids.length,
+              "Some transactions no longer match. Review the rule again.",
+            );
+            const result = await rows.updateMany(
+              { owner, id: { $in: ids } },
+              [
+                {
+                  $set: {
+                    kind: rule.kind,
+                    allocations: [
+                      {
+                        category: { $literal: rule.category },
+                        cents: { $abs: "$cents" },
+                      },
+                    ],
+                    ...(rule.kind === "Income" ? { state: "excluded" } : {}),
+                  },
+                },
+              ],
+              { session },
+            );
+            check(
+              result.modifiedCount === ids.length,
+              "Could not update all selected transactions.",
+            );
+            const before = structuredClone(box);
+            box.revision++;
+            await api.write(before, box);
+            return page(db, owner, session, month);
+          }
           box.rows = await api.affected(cmd);
           const before = structuredClone(box);
           if ("finance" in cmd) financeChange(box, cmd.finance);

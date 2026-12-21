@@ -30,6 +30,7 @@ export type FinanceRule = {
   category: string;
 };
 export type FinanceChange =
+  | { applyRule: string; incoming: boolean; ids?: string[] }
   | { settings: Required<Omit<Account, "mapping">> }
   | {
       transaction: Line & {
@@ -46,6 +47,11 @@ export type FinanceChange =
   | { deleteManual: string }
   | { forget: string; incoming: boolean };
 export type Line = { date: string; merchant: string; cents: number };
+export const ruleBatchSize = 250;
+export type RulePreview = {
+  matches: (Line & { id: string; account: string })[];
+  more: boolean;
+};
 export type Row = Line & {
   kind?: Kind;
   allocations?: Allocation[];

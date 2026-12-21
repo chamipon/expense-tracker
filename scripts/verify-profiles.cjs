@@ -362,6 +362,15 @@ async function run() {
     assert.equal(box.rows.at(-1).counterpart,undefined);
     await finance({settings:{...settings,visibility:"Private"}});
     assert.deepEqual(await shared(),[]);
+    const oldPay={date:"2025-11-04",merchant:"Payroll 8888",cents:-10001};
+    await change({account:{id:savings,name:"Savings",mapping},lines:[oldPay]});
+    // Existing categorized imports, manual rows and transfers must be protected.
+    const requestRule={applyRule:"payroll",incoming:true};
+    const rulePreview=await a(url,{revision:box.revision,finance:requestRule},"POST");
+    assert.deepEqual(await rulePreview.json(),{matches:[],more:false});
+    await invalid({...requestRule,ids:[box.rows.at(-1).id]});
+    await invalid({...requestRule,ids:[outgoing.id]});
+    assert.equal((await b(url,{revision:0,finance:requestRule},"POST")).status,400);
     console.log("Finance allocations, partial splits, privacy, rules and transfers passed");
     console.log(
       "Statement privacy, overlap detection, atomic approvals, exclusions, links and refunds passed",

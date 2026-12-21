@@ -2010,6 +2010,19 @@ dialog:has(.uploadCsv) > header {
 .financePart label:nth-child(2) {width:30%}
 .financePart button {height:43px;font-size:22px}
 .financeLinks {border-top:1px solid var(--line);padding-top:15px}
+.ruleRow {flex-wrap:wrap}
+.ruleRow > span {flex:1;min-width:140px}
+.pastImports {overflow-wrap:anywhere}
+.pastRows {max-height:40dvh;overflow:auto;overscroll-behavior:contain}
+.pastRows label {padding:12px 4px;border-top:1px solid var(--line)}
+.pastRows span {flex:1;min-width:0}
+.pastRows small {display:block}
+.pastRows b {font-variant-numeric:tabular-nums}
+.pastImports .line {flex-wrap:wrap}
+@media(max-width:600px){
+  .ruleRow > span {flex-basis:100%}
+  .ruleRow .secondary {font-size:13px}
+}
 @media (max-width:760px) {
   .financeScope {flex-direction:column}
   .financeScope select,.financeScope .monthPager {max-width:none}

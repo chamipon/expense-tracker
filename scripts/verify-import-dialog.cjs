@@ -329,6 +329,41 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     await button("Transactions").click();
     await mixed.waitFor();
     console.log("Full purchase, partial link, navigation and independent deletion passed");
+    const snapshot=await (await page.request.get(api)).json();
+    const mappedAccount=snapshot.accounts.find(a=>a.name==="Renamed Visa");
+    const deposits=["02","03","04"].map((m,i)=>({
+      date:"2026-"+m+"-03",merchant:"ACME PAY "+(4321+i),cents:-100000-i,
+    }));
+    const imported=await page.request.post(api,{headers:{origin:base},data:{
+      revision:snapshot.revision,account:mappedAccount,lines:deposits,
+    }});
+    assert.equal(imported.status(),200);
+    await page.setViewportSize({width:320,height:640});
+    await page.reload();
+    await button("Transactions").click();
+    await page.locator(".financeRow").filter({hasText:"ACME PAY 4323"}).click();
+    await dialog.getByLabel("Transaction type").selectOption("Income");
+    await dialog.getByLabel("Category",{exact:true}).fill("Employment");
+    await dialog.getByRole("checkbox",{name:/Use this type and category/}).check();
+    await button("Save transaction").click();
+    await button("Apply to 2 transactions").waitFor();
+    assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await dialog.getByRole("checkbox",{name:/ACME PAY 4321/}).uncheck();
+    await button("Apply to 1 transaction").click();
+    await dialog.waitFor({state:"hidden"});
+    const pay=async m=>(await (await page.request.get(api.replace("2026-04",m))).json()).rows.find(r=>r.merchant.startsWith("ACME"));
+    assert.equal((await pay("2026-03")).kind,"Income");
+    assert.equal((await pay("2026-02")).kind,undefined);
+    await button("Rules").click();
+    await button("Review past imports").click();
+    await button("Apply to 1 transaction").click();
+    await dialog.waitFor({state:"hidden"});
+    const february=await pay("2026-02");
+    assert.deepEqual(february.allocations,[{category:"Employment",cents:100000}]);
+    assert.equal(february.state,"excluded");
+    await button("Review past imports").click();
+    await page.getByText(/No uncategorized imports/).waitFor();
+    console.log("Three-month payroll preview, selective application and saved rule reuse passed");
     await page.reload();
     await page.locator(".finances").waitFor();
     await workspace.selectOption("shared");

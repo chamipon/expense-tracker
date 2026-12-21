@@ -17,6 +17,8 @@ import {
   type Inbox,
   type Row,
   type FinanceChange,
+  type FinanceRule,
+  type RulePreview,
   type Line,
   type Allocation,
   type Kind,
@@ -63,6 +65,54 @@ export function Finances(props: Input) {
   const [shared, setShared] = useState<SharedAccount[]>([]);
   const [failed, fail] = useState(false);
   const [limit, show] = useState(50);
+  const [preview, setPreview] = useState<
+    RulePreview & { rule: FinanceRule; revision: number }
+  >();
+  const [selected, setSelected] = useState<string[]>([]);
+  async function reviewPast(
+    rule: FinanceRule,
+    revision: number,
+    justSaved = false,
+  ) {
+    setBusy(true);
+    tell(
+      justSaved
+        ? "Rule saved. Checking past imports…"
+        : "Checking past imports…",
+    );
+    try {
+      const result = await apiRequest<RulePreview>(
+        "/statements?month=" + month,
+        {
+          method: "POST",
+          json: {
+            revision,
+            finance: { applyRule: rule.match, incoming: rule.incoming },
+          },
+        },
+      );
+      if (!result.matches.length) {
+        tell(
+          (justSaved ? "Rule saved. " : "") +
+            "No uncategorized imports match this rule.",
+        );
+        return;
+      }
+      tell(justSaved ? "Rule saved for future imports." : "");
+      setPreview({ ...result, rule, revision });
+      setSelected(result.matches.map((r) => r.id));
+      open("past");
+    } catch (e) {
+      tell(
+        (justSaved ? "Rule saved. " : "") +
+          (e instanceof Error
+            ? e.message
+            : "Couldn’t check past imports. Try again from Rules."),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   useEffect(() => {
     let sequence = 0;
     const sync = async () => {
@@ -139,7 +189,22 @@ export function Finances(props: Input) {
           tab(0);
           reset();
         }
-        tell("Saved.");
+        if ("applyRule" in f && f.ids) {
+          tell(
+            "Updated " +
+              f.ids.length +
+              (f.ids.length === 1 ? " transaction." : " transactions.") +
+              (preview?.more
+                ? " Review past imports again for more matches."
+                : ""),
+          );
+          setPreview(undefined);
+          setSelected([]);
+        } else if ("transaction" in f && f.remember && next.financeRules?.[0]) {
+          open("");
+          await reviewPast(next.financeRules[0], next.revision, true);
+          return true;
+        } else tell("Saved.");
       } else if ("decisions" in change) {
         tell("Household link updated.");
         await props
@@ -550,17 +615,28 @@ export function Finances(props: Input) {
             <h2>Merchant rules</h2>
           </header>
           <p>
-            Save a category on a transaction to automatically classify future
-            imports. Household split rules stay in the shared inbox.
+            Rules classify future imports. Review past imports to apply a rule
+            to uncategorized transactions across all months and your own
+            accounts.
           </p>
           {box.financeRules?.map((r) => (
-            <div key={r.match + ":" + r.incoming} className="financeRow">
+            <div
+              key={r.match + ":" + r.incoming}
+              className="financeRow ruleRow"
+            >
               <span>
                 <b>{r.match}</b>
                 <small>
                   {r.kind} · {r.category}
                 </small>
               </span>
+              <button
+                className="secondary"
+                disabled={busy}
+                onClick={() => reviewPast(r, box.revision)}
+              >
+                Review past imports
+              </button>
               <button
                 className="link"
                 disabled={busy}
@@ -571,6 +647,112 @@ export function Finances(props: Input) {
             </div>
           ))}
         </section>
+      )}
+      {modal === "past" && preview && (
+        <Modal title="Review past imports" close={close}>
+          <div className="pastImports stack">
+            <p>
+              Apply{" "}
+              <b>
+                {preview.rule.kind} · {preview.rule.category}
+              </b>{" "}
+              to selected {preview.rule.incoming ? "credits" : "purchases"}{" "}
+              matching “{preview.rule.match}” across your accounts.
+            </p>
+            {preview.rule.kind === "Income" && (
+              <small>
+                These payments will count as income and leave the shared expense
+                inbox.
+              </small>
+            )}
+            {preview.more && (
+              <small>
+                Showing the latest {preview.matches.length} matches. You can
+                review more after applying this batch.
+              </small>
+            )}
+            <div className="line">
+              <b>
+                {selected.length} selected ·{" "}
+                {money(
+                  preview.matches.reduce(
+                    (sum, r) =>
+                      sum + (selected.includes(r.id) ? Math.abs(r.cents) : 0),
+                    0,
+                  ),
+                )}
+              </b>
+              <button
+                className="link"
+                disabled={busy}
+                onClick={() =>
+                  setSelected(
+                    selected.length === preview.matches.length
+                      ? []
+                      : preview.matches.map((r) => r.id),
+                  )
+                }
+              >
+                {selected.length === preview.matches.length
+                  ? "Clear all"
+                  : "Select all"}
+              </button>
+            </div>
+            <div className="pastRows">
+              {preview.matches.map((r) => (
+                <label className="checkLine" key={r.id}>
+                  <input
+                    type="checkbox"
+                    disabled={busy}
+                    checked={selected.includes(r.id)}
+                    onChange={(e) =>
+                      setSelected(
+                        e.target.checked
+                          ? [...selected, r.id]
+                          : selected.filter((id) => id !== r.id),
+                      )
+                    }
+                  />
+                  <span>
+                    {r.merchant}
+                    <small>
+                      {r.date} ·{" "}
+                      {box.accounts.find((a) => a.id === r.account)?.name}
+                    </small>
+                  </span>
+                  <b>{money(Math.abs(r.cents))}</b>
+                </label>
+              ))}
+            </div>
+            {preview.revision !== box.revision && (
+              <p role="alert">
+                Transactions changed. Close this preview and review the rule
+                again.
+              </p>
+            )}
+            <div className="line">
+              <button disabled={busy} onClick={close}>
+                Cancel
+              </button>
+              <button
+                className="primary"
+                disabled={
+                  busy || !selected.length || preview.revision !== box.revision
+                }
+                onClick={() =>
+                  save({
+                    applyRule: preview.rule.match,
+                    incoming: preview.rule.incoming,
+                    ids: selected,
+                  })
+                }
+              >
+                Apply to {selected.length}{" "}
+                {selected.length === 1 ? "transaction" : "transactions"}
+              </button>
+            </div>
+          </div>
+        </Modal>
       )}
       {modal === "detail" &&
         detail &&
