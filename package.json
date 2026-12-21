@@ -3,7 +3,7 @@
   "packageManager": "pnpm@11.0.9",
   "scripts": {
     "migrate": "pnpm --filter server build && node server/migrate.cjs",
-    "test": "node --experimental-strip-types --test scripts/ledger.test.mjs scripts/access.test.mjs",
+    "test": "node --experimental-strip-types --test scripts/ledger.test.mjs scripts/access.test.mjs scripts/imports.test.mjs",
     "env": "tsx scripts/sync-env.ts",
     "dev:local": "pnpm --parallel --filter frontend --filter server dev:local",
     "dev": "pnpm --filter frontend dev",

@@ -1,4 +1,5 @@
 import { identity } from "@/auth";
+import { statements } from "@/server/statements";
 import { dispatch } from "@/server/api";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +25,9 @@ async function route(request: Request, { params }: Context) {
         { status: 403 },
       );
   }
-  return dispatch(request, (await params).path);
+  const {path}=await params;
+  if(path.length===1 && path[0]==="statements" && id) return statements(id,request);
+  return dispatch(request, path);
 }
 export {
   route as GET,

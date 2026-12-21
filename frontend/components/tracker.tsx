@@ -1,5 +1,7 @@
 "use client";
 import type { Schedule } from "@/lib/api/types";
+import { Statements } from "./statements";
+import type { Inbox } from "@/lib/imports";
 import { AlertBanner, AlertBell, Alerts } from "./alerts";
 import { AccountButton, Avatar, useAccount } from "./account";
 import Link from "next/link";
@@ -113,6 +115,28 @@ type Panel =
 
 export default function Tracker({ householdId }: { householdId?: string }) {
   const account = useAccount();
+  const [inbox, setInbox] = useState(false);
+  const [box, setBox] = useState<Inbox>();
+  const [statementError, setStatementError] = useState(false);
+  useEffect(() => {
+    if (!account) return;
+    let active = true;
+    apiRequest<Inbox>("/statements")
+      .then((data) => {
+        if (active) {
+          setBox((prev) =>
+            !prev || prev.revision < data.revision ? data : prev,
+          );
+          setStatementError(false);
+        }
+      })
+      .catch(() => {
+        if (active) setStatementError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [account, inbox]);
   const [ledger, setLedger] = useState<Ledger>();
   const [homes, setHomes] = useState<Household[]>([]);
   const [dark, setDark] = useState(false);
@@ -366,6 +390,7 @@ export default function Tracker({ householdId }: { householdId?: string }) {
   const person = (id: string) =>
     people.find((p) => p._id === id)?.name || "Unknown";
   function browse(category = "", date = "") {
+    setInbox(false);
     setFilter(category);
     setPeriod(date);
     setBy("");
@@ -385,6 +410,11 @@ export default function Tracker({ householdId }: { householdId?: string }) {
               .toLowerCase()
               .includes(query.trim().toLowerCase()),
         );
+  const reconciled = new Map(
+    box?.rows
+      .filter((r) => r.expense && r.state !== "refund")
+      .map((r) => [r.expense, r.shared]),
+  );
   const list = (
     <section className="list">
       {page === 0 ? (
@@ -469,6 +499,12 @@ export default function Tracker({ householdId }: { householdId?: string }) {
                     <Repeat2 aria-label="Recurring" className="repeatIcon" />
                   )}
                   {e.description}
+                  {reconciled.get(e._id) === e.amountCents && (
+                    <CheckCircle2
+                      className="repeatIcon"
+                      aria-label="Reconciled"
+                    />
+                  )}
                 </b>
                 <small>
                   {e.category || "Other"} · {formatDate(e.expenseDate)}
@@ -695,7 +731,46 @@ export default function Tracker({ householdId }: { householdId?: string }) {
             </div>
           </>
         )}
-        {page === 1 && list}
+        {page === 1 && account && (
+          <div className="inboxTabs switchInbox">
+            <button aria-pressed={!inbox} onClick={() => setInbox(false)}>
+              Household expenses
+            </button>
+            <button aria-pressed={inbox} onClick={() => setInbox(true)}>
+              Import CSV & inbox{" "}
+              {box?.rows.some((r) => r.state === "pending")
+                ? "(" +
+                  box.rows.filter((r) => r.state === "pending").length +
+                  ")"
+                : ""}
+            </button>
+          </div>
+        )}
+        {page === 1 &&
+          (account && inbox ? (
+            box ? (
+              <Statements
+                box={box}
+                setBox={setBox}
+                member={account}
+                mine={defaults[account._id]}
+                solo={people.length === 1}
+                expenses={expenses}
+                schedules={schedules}
+                categories={categories}
+                refresh={refresh}
+              />
+            ) : statementError ? (
+              <p className="error">
+                Couldn’t load statements.{" "}
+                <button onClick={() => location.reload()}>Reload</button>
+              </p>
+            ) : (
+              <p>Loading transactions…</p>
+            )
+          ) : (
+            list
+          ))}
         {page === 4 && (
           <section className="schedules">
             <header>

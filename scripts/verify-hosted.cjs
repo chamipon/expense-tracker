@@ -48,6 +48,7 @@ async function verify() {
   assert.equal((await request("/signin")).status, 200);
   for (const route of [
     "/api/households",
+    "/api/statements",
     "/api/users",
     "/api/expenses/123",
     "/api/schedules/123",

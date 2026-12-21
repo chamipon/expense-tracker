@@ -1209,3 +1209,185 @@ form > .primary {
     display: block;
   }
 }
+
+/* Private statement workspace */
+.inboxTabs,
+.inboxTools,
+.bulk,
+.transaction,
+.inspectRow,
+.checkLine,
+.statements header small {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.inboxTabs,
+.bulk {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.inboxTabs button {
+  padding: 9px 13px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.inboxTabs button[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--blue);
+}
+.switchInbox {
+  margin-bottom: 16px;
+}
+.statements header {
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.statements header small {
+  margin-top: 5px;
+  gap: 5px;
+}
+.statements header small svg {
+  width: 15px;
+}
+.statements p {
+  font-size: 14px;
+  max-width: 46ch;
+}
+.statements .empty {
+  text-align: center;
+}
+.inboxTools {
+  margin: 18px 0;
+}
+.inboxTools select {
+  max-width: 235px;
+}
+.inboxTools input {
+  max-width: 340px;
+  margin-left: auto;
+}
+.bulk {
+  margin: 10px 0;
+}
+.bulk button {
+  font-size: 13px;
+}
+.transaction {
+  border-top: 1px solid var(--line);
+  padding: 5px 0;
+}
+.transaction > span,
+.inspectRow span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.transaction small,
+.csvPreview small {
+  display: block;
+  margin-top: 3px;
+}
+.inspectRow {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 8px;
+  font-weight: 400;
+}
+.inspectRow svg {
+  color: var(--muted);
+}
+.inspectRow > b,
+.csvPreview .line > b {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.transaction .recommendation {
+  color: var(--blue);
+}
+.checkLine {
+  font-weight: 450;
+  cursor: pointer;
+}
+.checkLine input,
+.transaction input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--primary);
+}
+.csvFile,
+.csvPreview {
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--bg);
+  overflow-wrap: anywhere;
+}
+.csvFile {
+  justify-items: center;
+  text-align: center;
+  border: 1px dashed var(--muted);
+  cursor: pointer;
+  color: var(--blue);
+}
+.csvFile input {
+  height: auto;
+  border: 0;
+  padding: 5px;
+  font-size: 13px;
+}
+.csvPreview {
+  display: grid;
+  gap: 7px;
+}
+.csvPreview .line {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+  font-size: 13px;
+}
+.csvPreview .line span {
+  min-width: 0;
+}
+.uploadCsv .pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.statements dialog header {
+  flex-wrap: nowrap;
+}
+@media (max-width: 600px) {
+  .inboxTools {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .inboxTools select {
+    max-width: none;
+    flex: 1;
+  }
+  .inboxTools input {
+    max-width: none;
+    width: 100%;
+  }
+  .inboxTabs button {
+    padding: 7px 6px;
+    font-size: 12px;
+  }
+  .inboxTabs {
+    gap: 3px;
+  }
+  .transaction,
+  .inspectRow {
+    gap: 6px;
+    font-size: 14px;
+  }
+  .inspectRow {
+    padding-inline: 1px;
+  }
+  .inspectRow svg {
+    display: none;
+  }
+  .statements header .primary {
+    font-size: 13px;
+    padding: 9px;
+  }
+}

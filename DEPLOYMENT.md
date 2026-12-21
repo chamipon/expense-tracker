@@ -36,3 +36,15 @@ The daily job uses the [Vercel cron bearer token](https://vercel.com/docs/cron-j
 ## 5. Install on a phone
 
 Visit the production HTTPS address. On iPhone use Safari's Share menu and Add to Home Screen. On Android use the browser's Install app or Add to Home screen option. The service worker returns a reconnect page when offline and never stores financial records for offline access.
+
+## 6. CSV statements
+
+Sign in and open **Expenses → Import CSV & inbox → Import CSV**. Use a separate nickname for each CAD account. The signed-in member owns that account and pays its purchases. Choose the same account for later files to reuse the column mapping and detect overlaps. The unauthenticated local ledger has no private inbox.
+
+Use a UTF-8 file up to 4 MB with at most 3,000 transactions. Choose comma, semicolon or tab, set the header option and date order, then map the description and amounts. Dates need a four-digit year. Confirm that charges appear as purchases and deposits as credits before importing. Invalid rows require explicit confirmation to skip.
+
+The browser parses the file. MongoDB stores mapped fields, mapping settings, account nicknames, rules and reconciliation references in statement_inboxes, keyed by the authenticated member. Never include card or account numbers in nicknames or expense titles. Only the approved shared portion enters the ledger. Removing an account clears its mapping and private history, including duplicate detection and refund undo information. It leaves household expenses and personal merchant rules intact.
+
+Overlaps use date, normalized description, amount and occurrence count per account. If two purchases are indistinguishable across separate files, import a statement containing both. Match suggestions consider the payer, amount, merchant, posting dates within five days and recurring entries. Review scheduled items before creating another expense. Link existing purchases without duplicating them. Unlinking leaves the expense intact. Refunds adjust the original purchase and can be undone from Reconciled if the purchase has not been edited since.
+
+Personal merchant rules can suggest a category and percentage, request review, check for recurring charges or exclude future rows. Restore excluded items from Excluded. Bulk review supports up to 30 selected suggestions at once.

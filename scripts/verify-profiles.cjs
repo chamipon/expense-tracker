@@ -1,5 +1,5 @@
 // Optional integration test. Requires mongodb-memory-server-core and a production build.
-const { MongoMemoryServer } = require("mongodb-memory-server-core");
+const { MongoMemoryReplSet } = require("mongodb-memory-server-core");
 const { spawn } = require("node:child_process");
 const { setTimeout: wait } = require("node:timers/promises");
 const assert = require("node:assert/strict");
@@ -10,7 +10,8 @@ const base = "http://127.0.0.1:3313";
 const secret = randomUUID();
 async function run() {
   const { encode } = await import("../frontend/node_modules/next-auth/jwt.js");
-  const mongo = await MongoMemoryServer.create({
+  const mongo = await MongoMemoryReplSet.create({
+    replSet: { count: 1 },
     binary: { version: "7.0.14" },
   });
   const server = spawn(
@@ -120,6 +121,141 @@ async function run() {
       (await (await a("/api/users")).json()).some(
         (u) => u.name === "Alex Renamed" && u._id === h.members[0].userId,
       ),
+    );
+    const url = "/api/statements";
+    assert.equal((await c(url)).status, 403);
+    let box = await (await a(url)).json();
+    const change = async (cmd) => {
+      const r = await a(url, { revision: box.revision, ...cmd }, "POST");
+      const body = await r.json();
+      assert.equal(r.status, 200, body.message);
+      box = body;
+    };
+    const mapping = {
+      date: 0,
+      description: 1,
+      amount: 2,
+      credit: -1,
+      mode: "negative",
+      format: "ymd",
+      decimal: ".",
+      header: true,
+      labels: ["Date", "Merchant", "Amount"],
+      delimiter: ",",
+    };
+    const lines = [
+      { date: "2026-04-01", merchant: "Store", cents: 20000 },
+      { date: "2026-04-02", merchant: "Private", cents: 1000 },
+      { date: "2026-04-04", merchant: "Return", cents: -4000 },
+    ];
+    await change({ account: { id: "", name: "Card", mapping }, lines });
+    assert.equal((await (await b(url)).json()).rows.length, 0);
+    assert.equal(
+      (
+        await b(
+          url,
+          {
+            revision: 0,
+            decisions: [{ id: box.rows[0].id, action: "exclude" }],
+          },
+          "POST",
+        )
+      ).status,
+      400,
+    );
+    await change({ account: box.accounts[0], lines });
+    assert.equal(box.rows.length, 3);
+    const ledger = async () => await (await b("/api/expenses/" + h._id)).json();
+    assert.equal((await ledger()).length, 0);
+    const [purchase, personal, credit] = box.rows;
+    const share = {
+      id: purchase.id,
+      action: "share",
+      shared: 14000,
+      percent: 50,
+      title: "Groceries",
+      category: "Groceries",
+    };
+    assert.equal(
+      (
+        await a(
+          url,
+          { revision: box.revision, decisions: [share, share] },
+          "POST",
+        )
+      ).status,
+      400,
+    );
+    assert.equal((await ledger()).length, 0);
+    await change({
+      decisions: [share, { id: personal.id, action: "exclude" }],
+      rule: {
+        match: "private",
+        action: "exclude",
+        title: "Private",
+        category: "Other",
+        percent: 50,
+      },
+    });
+    await change({
+      account: box.accounts[0],
+      lines: [{ ...lines[1], date: "2026-04-05" }],
+    });
+    assert.equal(box.rows.at(-1).state, "excluded");
+    assert.equal((await (await b(url)).json()).rules.length, 0);
+    const [expense] = await ledger();
+    assert.equal(expense.amountCents, 14000);
+    assert.equal(expense.shares[1].owedCents, 7000);
+    assert.equal(expense.payments[0].userId, h.members[0].userId);
+    await change({ decisions: [{ id: purchase.id, action: "undo" }] });
+    await change({
+      decisions: [
+        {
+          id: purchase.id,
+          action: "link",
+          shared: 14000,
+          expense: expense._id,
+          version: expense.version,
+        },
+      ],
+    });
+    assert.equal((await ledger()).length, 1);
+    await change({
+      decisions: [
+        {
+          id: credit.id,
+          action: "refund",
+          expense: expense._id,
+          version: expense.version,
+        },
+      ],
+    });
+    assert.equal((await ledger())[0].amountCents, 10000);
+    await change({ decisions: [{ id: credit.id, action: "undo" }] });
+    assert.equal((await ledger())[0].amountCents, 14000);
+    await change({
+      account: box.accounts[0],
+      lines: [{ ...lines[2], cents: -14000 }],
+    });
+    const full = box.rows.at(-1);
+    await change({
+      decisions: [
+        {
+          id: full.id,
+          action: "refund",
+          expense: expense._id,
+          version: (await ledger())[0].version,
+        },
+      ],
+    });
+    assert.equal((await ledger()).length, 0);
+    await change({ decisions: [{ id: full.id, action: "undo" }] });
+    assert.equal((await ledger())[0].amountCents, 14000);
+    await change({ removeAccount: box.accounts[0].id });
+    assert.equal(box.rows.length, 0);
+    assert.equal((await ledger()).length, 1);
+    console.log(
+      "Statement privacy, overlap detection, atomic approvals, exclusions, links and refunds passed",
     );
     console.log(
       "Account access, profile sync, membership and split preservation passed",
