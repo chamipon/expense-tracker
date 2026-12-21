@@ -323,6 +323,7 @@ export function Editor({
   entry,
   copy,
   duplicate,
+  children,
   schedule,
   recurring,
 }: {
@@ -332,6 +333,7 @@ export function Editor({
   entry?: Expense;
   copy?: boolean;
   duplicate: () => void;
+  children?: ReactNode;
 } & Common) {
   const ids = people.map((p) => p._id);
   const account = useAccount();
@@ -436,7 +438,7 @@ export function Editor({
         <label>
           Expense name
           <input
-            data-focus={!copy || undefined}
+            data-focus={!entry || undefined}
             autoComplete="off"
             maxLength={200}
             required
@@ -643,6 +645,7 @@ export function Editor({
           onChange={(e) => setNotes(e.target.value)}
         />
       </label>
+      {children}
       {!confirm && (
         <button
           className="primary"

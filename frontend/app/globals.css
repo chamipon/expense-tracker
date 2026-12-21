@@ -168,8 +168,7 @@ nav {
   gap: 4px;
 }
 nav button,
-.theme,
-.copy {
+.theme {
   color: var(--muted);
 }
 nav button {
@@ -262,8 +261,7 @@ header,
   padding: 6px 13px;
 }
 .hero svg,
-.link svg,
-.copy svg {
+.link svg {
   width: 16px;
   height: 16px;
 }
@@ -818,9 +816,6 @@ form > .primary {
   }
   .tile svg {
     width: 19px;
-  }
-  .copy {
-    padding: 4px;
   }
   .hero {
     background-size: auto 59%;

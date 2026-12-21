@@ -26,7 +26,6 @@ import {
   HeartPulse,
   PawPrint,
   Tag,
-  Copy,
   Search,
   ReceiptText,
   Scale,
@@ -410,11 +409,13 @@ export default function Tracker({ householdId }: { householdId?: string }) {
               .toLowerCase()
               .includes(query.trim().toLowerCase()),
         );
-  const reconciled = new Map(
-    box?.rows
-      .filter((r) => r.expense && r.state !== "refund")
-      .map((r) => [r.expense, r.shared]),
-  );
+  const detailId =
+    panel?.type === "expense" && !panel.copy && !panel.schedule
+      ? panel.entry?._id
+      : undefined;
+  const linkedRows = detailId
+    ? box?.rows.filter((row) => row.expense === detailId)
+    : undefined;
   const list = (
     <section className="list">
       {page === 0 ? (
@@ -510,15 +511,6 @@ export default function Tracker({ householdId }: { householdId?: string }) {
                     <Repeat2 aria-label="Recurring" className="repeatIcon" />
                   )}
                   {e.description}
-                  {reconciled.get(e._id) === e.amountCents && (
-                    <CheckCircle2
-                      className="repeatIcon"
-                      role="img"
-                      aria-label="Matched to a statement transaction"
-                    >
-                      <title>Matched to a statement transaction</title>
-                    </CheckCircle2>
-                  )}
                 </b>
                 <small>
                   {e.category || "Other"} · {formatDate(e.expenseDate)}
@@ -541,15 +533,6 @@ export default function Tracker({ householdId }: { householdId?: string }) {
                   Paid by {e.payments.map((p) => person(p.userId)).join(", ")}
                 </small>
               </span>
-            </button>
-            <button
-              disabled={multi}
-              className="copy"
-              title="Duplicate expense"
-              aria-label={"Duplicate " + e.description}
-              onClick={() => show({ type: "expense", entry: e, copy: true })}
-            >
-              <Copy />
             </button>
           </div>
         );
@@ -1089,7 +1072,25 @@ export default function Tracker({ householdId }: { householdId?: string }) {
               schedule={panel.schedule}
               recurring={panel.recurring}
               duplicate={() => show({ ...panel, copy: true })}
-            />
+            >
+              {!!linkedRows?.length && (
+                <div className="csvPreview">
+                  <b>Linked statement · Only visible to you</b>
+                  {linkedRows.map((row) => (
+                    <div key={row.id}>
+                      {row.merchant} · {money(Math.abs(row.cents))}
+                      <small>
+                        {box?.accounts.find((a) => a.id === row.account)?.name}
+                        {" · "}{formatDate(row.date)}
+                        {row.state === "refund" && " · Refund"}
+                        {row.shared !== undefined && row.shared !== Math.abs(row.cents) &&
+                          " · Shared " + money(row.shared)}
+                      </small>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Editor>
           )}
           {warning}
         </Modal>

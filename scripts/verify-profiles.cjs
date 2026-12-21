@@ -251,8 +251,7 @@ async function run() {
     assert.equal((await ledger()).length, 0);
     await change({ decisions: [{ id: full.id, action: "undo" }] });
     assert.equal((await ledger())[0].amountCents, 14000);
-    await change({ removeAccount: box.accounts[0].id });
-    assert.equal(box.rows.length, 0);
+    const originalAccount = box.accounts[0].id;
     assert.equal((await ledger()).length, 1);
     const deleteUrl = "/api/expenses/" + expense._id;
     assert.equal((await c(deleteUrl, {}, "DELETE")).status, 403);
@@ -268,10 +267,13 @@ async function run() {
         token: { sub: "222", name: "Sam Smith" },
       });
       await require("./verify-import-dialog.cjs")(base, token, otherToken);
+      box = await (await a(url)).json();
     } else {
       assert.equal((await a(deleteUrl, undefined, "DELETE")).status, 204);
     }
     assert.equal((await ledger()).length, 0);
+    await change({ removeAccount: originalAccount });
+    assert.ok(box.rows.every((row) => row.account !== originalAccount));
     assert.equal((await a(deleteUrl, {}, "DELETE")).status, 404);
     console.log(
       "Statement privacy, overlap detection, atomic approvals, exclusions, links and refunds passed",

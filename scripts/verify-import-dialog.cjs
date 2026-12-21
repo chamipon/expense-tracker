@@ -40,6 +40,8 @@ module.exports = async function verifyDialog(base, token, otherToken) {
       }
     }
     await fit();
+    await dialog.getByRole("combobox", { name: "Account", exact: true })
+      .selectOption({ label: "+ New account" });
     await page.getByPlaceholder("Everyday Visa").fill("Test Visa");
     const file = {
       name: "test.csv",
@@ -101,7 +103,19 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     const otherPurchase = other.locator("button.record").filter({ hasText: "Groceries" });
     assert.match(await otherPurchase.locator(".expense-debit").innerText(), /140\.00/);
     assert.match(await otherPurchase.innerText(), /You owe.*70\.00/);
+    await otherPurchase.click();
+    await other.getByRole("dialog").waitFor();
+    assert.equal(await other.getByText(/Linked statement/).count(), 0);
     await other.close();
+    assert.equal(await page.locator(".row .copy, .row [aria-label='Matched to a statement transaction']").count(), 0);
+    await purchase.click();
+    await dialog.getByText(/Linked statement/).waitFor();
+    assert.match(await dialog.innerText(), /Store.*200\.00/);
+    assert.equal(await dialog.locator("input:focus").count(), 0);
+    await button("Duplicate").click();
+    await page.getByRole("dialog", {name:"Duplicate expense"}).waitFor();
+    assert.equal(await dialog.getByText(/Linked statement/).count(), 0);
+    await button("Close").click();
     await purchase.click();
     await button("Delete").click();
     const deleted = page.waitForResponse(
