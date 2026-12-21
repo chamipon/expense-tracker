@@ -175,7 +175,7 @@ export default function Tracker({ householdId }: { householdId?: string }) {
   const [by, setBy] = useState("");
   const [period, setPeriod] = useState("");
   const [local, setLocal] = useState(false);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (signal?: AbortSignal) => {
     const [list, users, status] = await Promise.all([
       listHouseholds(),
       apiRequest<User[]>("/users"),
@@ -185,10 +185,12 @@ export default function Tracker({ householdId }: { householdId?: string }) {
     const home = list.find((h) => h._id === id) || list[0] || null;
     if (householdId && home?._id !== householdId)
       throw Error("Household not found. Open the home page to choose another.");
-    const entries = home ? ordered(await getExpensesByHousehold(home._id)) : [];
-    const schedules = home
-      ? await apiRequest<Schedule[]>("/schedules/" + home._id)
-      : [];
+    const [entries, schedules] = home
+      ? await Promise.all([
+          getExpensesByHousehold(home._id).then(ordered),
+          apiRequest<Schedule[]>("/schedules/" + home._id),
+        ])
+      : [[], []];
     schedules.sort(
       (a, b) =>
         Number(!a.next || a.paused) - Number(!b.next || b.paused) ||
@@ -210,6 +212,7 @@ export default function Tracker({ householdId }: { householdId?: string }) {
           name: "Former member " + id.slice(-4),
         },
     );
+    if (signal?.aborted) return;
     setLocal(status.storage === "file");
     setHomes(list);
     setLedger({ home, people, entries, schedules });
@@ -247,24 +250,52 @@ export default function Tracker({ householdId }: { householdId?: string }) {
       );
       return () => clearTimeout(retry);
     }
-    const update = () => {
-      if (
-        !document.hidden ||
-        localStorage.getItem(
-          "notifications:" + ledger.home?._id + ":enabled",
-        ) === "yes"
-      )
-        refresh()
-          .then(() => setError(""))
-          .catch(() => setError("Couldn’t refresh. Check your connection."));
+    const controller = new AbortController();
+    const { signal } = controller;
+    let pending = false;
+    const update = async (checkOnly = false) => {
+      if (pending || signal.aborted) return;
+      if (document.hidden && (checkOnly ||
+        localStorage.getItem("notifications:" + ledger.home?._id + ":enabled") !== "yes"
+      )) return;
+      pending = true;
+      try {
+        if (checkOnly) {
+          const revision = await apiRequest<number>("/revision", {
+            cache: "no-store",
+            signal,
+          });
+          if (signal.aborted || revision === (ledger.home?.syncRevision ?? 0)) return;
+        }
+        await refresh(signal);
+        if (!signal.aborted) setError("");
+      } catch {
+        if (!signal.aborted && !checkOnly)
+          setError("Couldn’t refresh. Check your connection.");
+      } finally {
+        pending = false;
+      }
     };
-    window.addEventListener("focus", update);
-    const timer = setInterval(update, 30000);
+    const resume = () => {
+      if (!document.hidden) void update();
+    };
+    window.addEventListener("focus", resume);
+    window.addEventListener("pageshow", resume);
+    window.addEventListener("online", resume);
+    document.addEventListener("visibilitychange", resume);
+    // Keep the full refresh for recurring expenses and background alerts.
+    const timer = setInterval(() => update(), 30000);
+    const checks = account ? setInterval(() => update(true), 3000) : undefined;
     return () => {
+      controller.abort();
+      clearInterval(checks);
       clearInterval(timer);
-      window.removeEventListener("focus", update);
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("pageshow", resume);
+      window.removeEventListener("online", resume);
+      document.removeEventListener("visibilitychange", resume);
     };
-  }, [ledger, refresh, panel, busy]);
+  }, [account, ledger, refresh, panel, busy]);
   useEffect(() => {
     if (notice) {
       const t = setTimeout(() => setNotice(""), 3000);

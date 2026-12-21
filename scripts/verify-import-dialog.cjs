@@ -117,7 +117,7 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     await otherPurchase.click();
     await other.getByRole("dialog").waitFor();
     assert.equal(await other.getByText(/Linked statement/).count(), 0);
-    await other.close();
+    await other.getByRole("button", { name: "Close", exact: true }).click();
     assert.equal(await page.locator(".row .copy, .row [aria-label='Matched to a statement transaction']").count(), 0);
     await purchase.click();
     await dialog.getByText(/Linked statement/).waitFor();
@@ -148,7 +148,9 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     assert.equal((await deleted).status(), 204);
     await dialog.waitFor({ state: "hidden" });
     await purchase.waitFor({ state: "detached" });
-    console.log("Confirmed expense deletion passed");
+    await otherPurchase.waitFor({ state: "detached", timeout: 9000 });
+    await other.close();
+    console.log("Confirmed expense deletion synced to the other account without reloading");
     console.log(
       "Desktop and mobile CSV import, pagination, saved settings and duplicates passed",
     );

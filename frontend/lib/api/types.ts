@@ -18,6 +18,7 @@ export interface ExpenseShare {
 
 export type BalanceAlert={id:string;debtor:string;amountCents:number;thresholdCents:number;at:string};
 export interface Household {
+	syncRevision?: number;
 	categoryIcons?: import("@server/categoryIcons").CategoryChoice[];
  alerts?:{thresholdCents:number|null;events:BalanceAlert[];active:string[]};
 	members?: { userId: string; percent: number }[];

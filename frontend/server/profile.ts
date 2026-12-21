@@ -42,6 +42,7 @@ export async function syncProfile(profile: GoogleProfile) {
           "members.userId": { $ne: member._id },
         },
         {
+          $inc: { syncRevision: 1 },
           $set: {
             members: [home.members[0].userId, member._id].map((userId) => ({
               userId,

@@ -79,7 +79,11 @@ let queue = Promise.resolve();
 export function refreshAlerts(id: unknown, config?: AlertSettings) {
   const run = queue.then(async () => {
     const household = await Household.findById(id).lean();
-    if (!household || (!config && !household.alerts)) return;
+    if (!household) return;
+    if (!config && !household.alerts) {
+      await Household.updateOne({ _id: id }, { $inc: { syncRevision: 1 } });
+      return;
+    }
     const entries = await Expense.find({
       householdId: String(id),
       isDeleted: false,
@@ -88,7 +92,10 @@ export function refreshAlerts(id: unknown, config?: AlertSettings) {
       .select("householdId currency payments shares")
       .lean();
     const alerts = evaluate(String(id), entries, household.alerts, config);
-    await Household.updateOne({ _id: id }, { $set: { alerts } });
+    await Household.updateOne(
+      { _id: id },
+      { $set: { alerts }, $inc: { syncRevision: 1 } },
+    );
     return alerts;
   });
   queue = run.then(

@@ -11,6 +11,16 @@ import { scheduleService, database } from "@server/schedules";
 
 export const scheduler = scheduleService({
   ...database,
+  async commit(old, next, posted) {
+    const saved = await database.commit(old, next, posted);
+    if (saved) {
+      await Household.updateOne(
+        { _id: next?.householdId ?? old?.householdId },
+        { $inc: { syncRevision: 1 } },
+      ).catch((error) => console.error("Schedule sync failed", error));
+    }
+    return saved;
+  },
   async list(id) {
     if (id) return database.list(id);
     const home = await Household.findOne({ accountHome: true })
@@ -39,6 +49,7 @@ const routes: Record<string, Controller> = {
       [
         {
           $set: {
+            syncRevision: { $add: [{ $ifNull: ["$syncRevision", 0] }, 1] },
             categories: {
               $cond: [
                 { $in: [name, { $ifNull: ["$categories", []] }] },
@@ -82,7 +93,7 @@ const routes: Record<string, Controller> = {
         members: { $size: members.length },
         "members.userId": { $all: members.map((m) => m.userId) },
       },
-      { $set: { name, categories, members, categoryIcons } },
+      { $set: { name, categories, members, categoryIcons }, $inc: { syncRevision: 1 } },
       { returnDocument: "after" },
     );
     if (!updated)
@@ -123,6 +134,19 @@ export async function dispatch(request: Request, path: string[]) {
   if (method === "GET" && path.join("/") === "health")
     return Response.json({ status: "healthy", storage: "mongo" });
   const [resource, first, second] = path;
+  if (method === "GET" && resource === "revision" && path.length === 1) {
+    try {
+      await connect();
+      const home = await Household.findOne({ accountHome: true })
+        .select("syncRevision -_id")
+        .lean();
+      return Response.json(home?.syncRevision ?? 0, {
+        headers: { "Cache-Control": "private, no-store" },
+      });
+    } catch {
+      return new Response(null, { status: 503 });
+    }
+  }
   const key = path
     .map((part, i) => (i && /^[0-9a-f]{24}$/i.test(part) ? "id" : part))
     .join("/");
