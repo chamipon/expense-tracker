@@ -439,10 +439,14 @@ export default function Tracker({ householdId }: { householdId?: string }) {
     d.setMonth(d.getMonth() + n);
     setMonth(today(d).slice(0, 7));
   }
-  const groups = categories
-    .map((name, i) => ({
+  const palette = categories.map((name, i) => ({
+    name,
+    color: colors[i % colors.length],
+  }));
+  const groups = palette
+    .map(({ name, color }) => ({
       name,
-      color: colors[i % colors.length],
+      color,
       value: sum(monthly.filter((e) => (e.category || "Other") === name)),
     }))
     .filter((g) => g.value)
@@ -782,7 +786,7 @@ export default function Tracker({ householdId }: { householdId?: string }) {
             <button className="link" onClick={() => setPage(0)}>
               <ChevronLeft /> Back to overview
             </button>
-            <SpendingTrend {...{ expenses, month, browse }} />
+            <SpendingTrend {...{ expenses, month, browse, palette }} />
             <div className="columns">
               {breakdown}
               <PaymentsReport {...{ monthly, month, people, total, browse }} />

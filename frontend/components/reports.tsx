@@ -15,32 +15,52 @@ function Bar({ fraction }: { fraction: number }) {
   );
 }
 
+const compact = new Intl.NumberFormat("en-CA", {
+  notation: "compact",
+  maximumSignificantDigits: 2,
+});
+
 export function SpendingTrend({
   expenses,
   month,
   browse,
-}: Report & { expenses: Expense[] }) {
+  palette,
+}: Report & {
+  expenses: Expense[];
+  palette: { name: string; color: string }[];
+}) {
   const [category, setCategory] = useState("");
   const categories = new Set<string>();
-  const totals = new Map<string, number>();
+  const totals = new Map<string, Map<string, number>>();
   for (const expense of expenses) {
     const name = expense.category || "Other";
     categories.add(name);
     if (category && name !== category) continue;
     const key = expense.expenseDate.slice(0, 7);
-    totals.set(key, (totals.get(key) ?? 0) + expense.amountCents);
+    const amounts = totals.get(key) ?? new Map<string, number>();
+    amounts.set(name, (amounts.get(name) ?? 0) + expense.amountCents);
+    totals.set(key, amounts);
   }
   const months = Array.from({ length: 6 }, (_, i) => {
     const date = new Date(month + "-01T12:00");
     date.setMonth(date.getMonth() + i - 5);
     const key = today(date).slice(0, 7);
+    const segments = palette
+      .map(({ name, color }) => ({
+        name,
+        color,
+        value: totals.get(key)?.get(name) ?? 0,
+      }))
+      .filter((s) => s.value > 0);
     return {
       key,
+      segments,
+      short: date.toLocaleDateString("en-CA", { month: "short" }),
       label: date.toLocaleDateString("en-CA", {
         month: "short",
         year: "numeric",
       }),
-      amount: totals.get(key) ?? 0,
+      amount: segments.reduce((sum, s) => sum + s.value, 0),
     };
   });
   const peak = Math.max(...months.map((m) => m.amount));
@@ -73,19 +93,62 @@ export function SpendingTrend({
               : "Same as"}{" "}
             {months[4].label}
           </p>
-          {months.map(({ key, label, amount }) => (
-            <button
-              className="monthBar"
-              key={key}
-              disabled={!amount}
-              data-current={key === month}
-              onClick={() => browse(category, key)}
-            >
-              {label}
-              <Bar fraction={amount / peak} />
-              <b>{money(amount)}</b>
-            </button>
-          ))}
+          <div className="monthChart">
+            {months.map(({ key, label, short, amount, segments }) => {
+              const details = [
+                label + " " + money(amount),
+                ...segments.map((s) => s.name + " " + money(s.value)),
+              ].join(", ");
+              return (
+                <button
+                  className="monthBar"
+                  key={key}
+                  disabled={!amount}
+                  title={details}
+                  aria-label={details}
+                  data-current={key === month}
+                  onClick={() => browse(category, key)}
+                >
+                  <span className="plot">
+                    <b className="exactTotal">{money(amount)}</b>
+                    <b className="shortTotal">
+                      $
+                      {amount > 0 && amount < 100
+                        ? "<1"
+                        : compact.format(amount / 100)}
+                    </b>
+                    <span
+                      className="monthStack"
+                      style={{ height: (100 * amount) / peak + "%" }}
+                    >
+                      {segments.map(({ name, color, value }) => (
+                        <span
+                          key={name}
+                          style={{ flexGrow: value, backgroundColor: color }}
+                        />
+                      ))}
+                    </span>
+                  </span>
+                  <span>
+                    {short}
+                    <small>{key.slice(0, 4)}</small>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="trendKey">
+            {palette
+              .filter(({ name }) =>
+                months.some((m) => m.segments.some((s) => s.name === name)),
+              )
+              .map(({ name, color }) => (
+                <span key={name}>
+                  <i style={{ backgroundColor: color }} />
+                  {name}
+                </span>
+              ))}
+          </div>
           <small>Select a month to see its expenses.</small>
         </>
       ) : (

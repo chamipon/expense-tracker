@@ -15,6 +15,14 @@ module.exports = async function verifyDialog(base, token, otherToken) {
       .context()
       .addCookies([{ name: "authjs.session-token", value: token, url: base }]);
     await page.clock.setFixedTime(new Date("2026-04-15T12:00:00Z"));
+    await page.route("**/api/expenses/*", async (route) => {
+      const response = await route.fetch();
+      const [gift] = await response.json();
+      const dining = { ...gift, _id: "dining", description: "Cafe", category: "Dining" };
+      await route.fulfill({ response, json: [
+        gift, dining, { ...dining, _id: "march", expenseDate: "2026-03-12" },
+      ] });
+    }, { times: 1 });
     await page.goto(base);
     const button = (name) =>
       page.getByRole("button", { name, exact: typeof name === "string" });
@@ -24,15 +32,31 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     assert.ok(card.y + card.height <= 667);
     assert.ok(card.y < (await page.locator(".list").boundingBox()).y);
     await button("Reports").click();
-    await page.getByLabel("Spending category").selectOption({ label: "Gift" });
     const april = page.locator(".monthBar[data-current=true]");
-    assert.match(await april.innerText(), /140\.00/);
+    const stack = april.locator(".monthStack");
+    await stack.waitFor();
+    const colors = (locator) => locator.evaluateAll((nodes) =>
+      nodes.map((el) => getComputedStyle(el).backgroundColor).sort());
+    const segments = stack.locator("span");
+    assert.equal(await segments.count(), 2);
+    assert.deepEqual(await colors(segments), await colors(page.locator(".legend i")));
+    const bottom = await segments.first().boundingBox();
+    const top = await segments.last().boundingBox();
+    assert.equal(top.y + top.height, bottom.y);
+    assert.equal(top.height, bottom.height);
+    const march = await page.locator(".monthBar .monthStack").nth(4).boundingBox();
+    assert.ok(march.x < bottom.x && march.height === bottom.height);
+    await page.getByLabel("Spending category").selectOption({ label: "Gift" });
+    assert.equal(await segments.count(), 1);
+    assert.match(await april.getAttribute("aria-label"), /140\.00/);
     assert.equal(await page.locator(".monthBar").count(), 6);
     assert.equal(await page.locator(".payerBar").count(), 2);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await april.click();
     assert.equal(await page.getByLabel("Month filter").inputValue(), "2026-04");
     assert.equal(await page.getByLabel("Category filter").inputValue(), "Gift");
+    await page.reload();
+    await button("Expenses").click();
     await button("Add expense").click();
     const form = page.getByRole("dialog");
     const category = form.getByLabel("Category", { exact: true });
