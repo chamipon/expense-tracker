@@ -1342,6 +1342,30 @@ form > .primary {
   padding: 5px;
   font-size: 13px;
 }
+.statementHeading {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+.statementHeading button {
+  color: var(--muted);
+  padding: 8px;
+  margin-block: -6px;
+}
+.statementHeading svg {
+  width: 16px;
+  height: 16px;
+}
+.statementHeading [role="tooltip"] {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  background: var(--ink);
+  color: var(--card);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
 .csvPreview {
   display: grid;
   gap: 7px;

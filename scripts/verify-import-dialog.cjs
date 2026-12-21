@@ -7,6 +7,7 @@ module.exports = async function verifyDialog(base, token, otherToken) {
   });
   try {
     const page = await browser.newPage({
+      hasTouch: true,
       viewport: { width: 1280, height: 800 },
     });
     page.setDefaultTimeout(7000);
@@ -122,6 +123,17 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     await dialog.getByText(/Linked statement/).waitFor();
     assert.match(await dialog.innerText(), /Store.*200\.00/);
     assert.equal(await dialog.locator("input:focus").count(), 0);
+    const privacy = button("Statement privacy");
+    const tip = dialog.getByText("Only visible to you", { exact: true });
+    assert.equal(await tip.isVisible(), false);
+    await privacy.hover();
+    await tip.waitFor();
+    await page.mouse.move(0, 0);
+    await tip.waitFor({ state: "hidden" });
+    await privacy.tap();
+    await tip.waitFor();
+    await privacy.press("Escape");
+    await tip.waitFor({ state: "hidden" });
     await button("Duplicate").click();
     await page.getByRole("dialog", {name:"Duplicate expense"}).waitFor();
     assert.equal(await dialog.getByText(/Linked statement/).count(), 0);

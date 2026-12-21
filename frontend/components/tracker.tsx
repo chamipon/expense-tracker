@@ -22,6 +22,7 @@ import {
   LayoutDashboard,
   Users,
   CheckCircle2,
+  Info,
   Pencil,
   Trash2,
 } from "lucide-react";
@@ -96,6 +97,45 @@ type Panel =
   | { type: "icon"; category: string }
   | { type: "stop"; schedule: Schedule }
   | { type: "undo"; entry: Expense };
+
+function StatementHeading() {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="statementHeading">
+      <b>Linked statement</b>
+      <button
+        type="button"
+        aria-label="Statement privacy"
+        aria-describedby="statement-privacy"
+        onPointerEnter={(event) => {
+          if (event.pointerType === "mouse") setVisible(true);
+        }}
+        onPointerLeave={(event) => {
+          if (event.pointerType === "mouse") setVisible(false);
+        }}
+        onFocus={(event) => {
+          if (event.currentTarget.matches(":focus-visible")) setVisible(true);
+        }}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          setVisible(true);
+        }}
+        onBlur={() => setVisible(false)}
+        onKeyDown={(event) => {
+          if (visible && event.key === "Escape") {
+            event.preventDefault();
+            setVisible(false);
+          }
+        }}
+      >
+        <Info aria-hidden="true" />
+      </button>
+      <span id="statement-privacy" role="tooltip" hidden={!visible}>
+        Only visible to you
+      </span>
+    </div>
+  );
+}
 
 export default function Tracker({ householdId }: { householdId?: string }) {
   const account = useAccount();
@@ -1087,7 +1127,7 @@ export default function Tracker({ householdId }: { householdId?: string }) {
             >
               {!!linkedRows?.length && (
                 <div className="csvPreview">
-                  <b>Linked statement · Only visible to you</b>
+                  <StatementHeading />
                   {linkedRows.map((row) => (
                     <div key={row.id}>
                       {row.merchant} · {money(Math.abs(row.cents))}
