@@ -1,6 +1,7 @@
 "use client";
 import type { Schedule } from "@/lib/api/types";
 import { Statements } from "./statements";
+import { SpendingTrend, PaymentsReport } from "./reports";
 import type { Inbox } from "@/lib/imports";
 import { AlertBanner, AlertBell, Alerts } from "./alerts";
 import { AccountButton, Avatar, useAccount } from "./account";
@@ -8,6 +9,7 @@ import Link from "next/link";
 import { useState, useEffect, useCallback } from "react";
 import {
   Repeat2,
+  ChartColumn,
   ArrowRight,
   MoveRight,
   CalendarDays,
@@ -175,48 +177,53 @@ export default function Tracker({ householdId }: { householdId?: string }) {
   const [by, setBy] = useState("");
   const [period, setPeriod] = useState("");
   const [local, setLocal] = useState(false);
-  const refresh = useCallback(async (signal?: AbortSignal) => {
-    const [list, users, status] = await Promise.all([
-      listHouseholds(),
-      apiRequest<User[]>("/users"),
-      apiRequest<{ storage?: string }>("/health"),
-    ]);
-    const id = householdId || localStorage.getItem("home");
-    const home = list.find((h) => h._id === id) || list[0] || null;
-    if (householdId && home?._id !== householdId)
-      throw Error("Household not found. Open the home page to choose another.");
-    const [entries, schedules] = home
-      ? await Promise.all([
-          getExpensesByHousehold(home._id).then(ordered),
-          apiRequest<Schedule[]>("/schedules/" + home._id),
-        ])
-      : [[], []];
-    schedules.sort(
-      (a, b) =>
-        Number(!a.next || a.paused) - Number(!b.next || b.paused) ||
-        a.next.localeCompare(b.next),
-    );
-    const members = home?.members?.map((m) => m.userId) || [];
-    const ids = new Set([
-      ...members,
-      ...[...entries, ...schedules.map((s) => s.template)].flatMap((e) =>
-        [...e.shares, ...e.payments].map((s) => s.userId),
-      ),
-    ]);
-    if (home && !members.length && list.length === 1 && !ids.size)
-      users.forEach((u) => ids.add(u._id));
-    const people = [...ids].map(
-      (id) =>
-        users.find((u) => u._id === id) || {
-          _id: id,
-          name: "Former member " + id.slice(-4),
-        },
-    );
-    if (signal?.aborted) return;
-    setLocal(status.storage === "file");
-    setHomes(list);
-    setLedger({ home, people, entries, schedules });
-  }, [householdId]);
+  const refresh = useCallback(
+    async (signal?: AbortSignal) => {
+      const [list, users, status] = await Promise.all([
+        listHouseholds(),
+        apiRequest<User[]>("/users"),
+        apiRequest<{ storage?: string }>("/health"),
+      ]);
+      const id = householdId || localStorage.getItem("home");
+      const home = list.find((h) => h._id === id) || list[0] || null;
+      if (householdId && home?._id !== householdId)
+        throw Error(
+          "Household not found. Open the home page to choose another.",
+        );
+      const [entries, schedules] = home
+        ? await Promise.all([
+            getExpensesByHousehold(home._id).then(ordered),
+            apiRequest<Schedule[]>("/schedules/" + home._id),
+          ])
+        : [[], []];
+      schedules.sort(
+        (a, b) =>
+          Number(!a.next || a.paused) - Number(!b.next || b.paused) ||
+          a.next.localeCompare(b.next),
+      );
+      const members = home?.members?.map((m) => m.userId) || [];
+      const ids = new Set([
+        ...members,
+        ...[...entries, ...schedules.map((s) => s.template)].flatMap((e) =>
+          [...e.shares, ...e.payments].map((s) => s.userId),
+        ),
+      ]);
+      if (home && !members.length && list.length === 1 && !ids.size)
+        users.forEach((u) => ids.add(u._id));
+      const people = [...ids].map(
+        (id) =>
+          users.find((u) => u._id === id) || {
+            _id: id,
+            name: "Former member " + id.slice(-4),
+          },
+      );
+      if (signal?.aborted) return;
+      setLocal(status.storage === "file");
+      setHomes(list);
+      setLedger({ home, people, entries, schedules });
+    },
+    [householdId],
+  );
   useEffect(() => {
     const load = () =>
       refresh()
@@ -255,9 +262,14 @@ export default function Tracker({ householdId }: { householdId?: string }) {
     let pending = false;
     const update = async (checkOnly = false) => {
       if (pending || signal.aborted) return;
-      if (document.hidden && (checkOnly ||
-        localStorage.getItem("notifications:" + ledger.home?._id + ":enabled") !== "yes"
-      )) return;
+      if (
+        document.hidden &&
+        (checkOnly ||
+          localStorage.getItem(
+            "notifications:" + ledger.home?._id + ":enabled",
+          ) !== "yes")
+      )
+        return;
       pending = true;
       try {
         if (checkOnly) {
@@ -265,7 +277,8 @@ export default function Tracker({ householdId }: { householdId?: string }) {
             cache: "no-store",
             signal,
           });
-          if (signal.aborted || revision === (ledger.home?.syncRevision ?? 0)) return;
+          if (signal.aborted || revision === (ledger.home?.syncRevision ?? 0))
+            return;
         }
         await refresh(signal);
         if (!signal.aborted) setError("");
@@ -444,11 +457,11 @@ export default function Tracker({ householdId }: { householdId?: string }) {
   const gradient = stops.join(",");
   const person = (id: string) =>
     people.find((p) => p._id === id)?.name || "Unknown";
-  function browse(category = "", date = "") {
+  function browse(category = "", date = "", payer = "") {
     setInbox(false);
     setFilter(category);
     setPeriod(date);
-    setBy("");
+    setBy(payer);
     setQuery("");
     setPage(1);
   }
@@ -619,7 +632,7 @@ export default function Tracker({ householdId }: { householdId?: string }) {
     </section>
   );
   const outstanding = (
-    <section>
+    <section className="balancesCard">
       <header>
         <h2>Balances</h2>
         <small>All time</small>
@@ -678,7 +691,10 @@ export default function Tracker({ householdId }: { householdId?: string }) {
           {groups.map((g) => (
             <button key={g.name} onClick={() => browse(g.name, month)}>
               <i style={{ background: g.color }} />
-              {g.name}
+              <span>
+                {g.name}
+                <small>{((g.value / total) * 100).toFixed(1)}%</small>
+              </span>
               <b>{money(g.value)}</b>
             </button>
           ))}
@@ -698,7 +714,9 @@ export default function Tracker({ householdId }: { householdId?: string }) {
               return (
                 <button
                   key={t}
-                  aria-current={page === i ? "page" : undefined}
+                  aria-current={
+                    page === i || (page === 5 && i === 0) ? "page" : undefined
+                  }
                   onClick={() => (i === 1 ? browse() : setPage(i))}
                 >
                   <Icon />
@@ -733,8 +751,10 @@ export default function Tracker({ householdId }: { householdId?: string }) {
           />
         )}
         <div className="heading">
-          <h1>{page === 0 ? home.name : tabs[page]}</h1>
-          {page === 0 ? (
+          <h1>
+            {page === 0 ? home.name : page === 5 ? "Reports" : tabs[page]}
+          </h1>
+          {page === 0 || page === 5 ? (
             <div className="month">
               <button aria-label="Previous month" onClick={() => step(-1)}>
                 <ChevronLeft />
@@ -757,6 +777,18 @@ export default function Tracker({ householdId }: { householdId?: string }) {
             <small>{home.name} · CAD</small>
           )}
         </div>
+        {page === 5 && (
+          <div className="reports">
+            <button className="link" onClick={() => setPage(0)}>
+              <ChevronLeft /> Back to overview
+            </button>
+            <SpendingTrend {...{ expenses, month, browse }} />
+            <div className="columns">
+              {breakdown}
+              <PaymentsReport {...{ monthly, month, people, total, browse }} />
+            </div>
+          </div>
+        )}
         {page === 0 && (
           <>
             <div className="hero">
@@ -768,8 +800,11 @@ export default function Tracker({ householdId }: { householdId?: string }) {
                 {monthly.length} {monthly.length === 1 ? "expense" : "expenses"}{" "}
                 <ArrowRight />
               </button>
+              <button className="reportsButton" onClick={() => setPage(5)}>
+                <ChartColumn /> Reports
+              </button>
             </div>
-            <div className="columns">
+            <div className="columns overview">
               {list}
               <aside>
                 {outstanding}

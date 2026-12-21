@@ -385,7 +385,16 @@ export function Editor({
       entries.find((e) => e.kind !== "settlement")?.payments[0].userId ||
       ids[0],
   );
-  const [category, setCategory] = useState(entry?.category || "Other");
+  // Undefined follows the typed name. Null explicitly opens the custom field.
+  const [choice, setChoice] = useState<string | null | undefined>(
+    entry ? entry.category || "Other" : undefined,
+  );
+  const key = title.trim().toLowerCase();
+  const category =
+    choice === undefined
+      ? entries.find((e) => e.description.trim().toLowerCase() === key)
+          ?.category || ""
+      : choice;
   const [custom, setCustom] = useState("");
   const [notes, setNotes] = useState(entry?.notes || "");
   const [split, setSplit] = useState(
@@ -398,7 +407,7 @@ export function Editor({
   const cents = parseCents(amount);
   function choose(e: Expense) {
     setTitle(e.description);
-    setCategory(e.category || "Other");
+    setChoice(entry ? e.category || "Other" : undefined);
     setSplit(
       account && e.shares.length !== ids.length
         ? defaults
@@ -409,10 +418,10 @@ export function Editor({
     input.current?.focus();
     input.current?.select();
   }
-  const selected = category || custom.trim();
+  const selected = category ?? custom.trim();
   const [customIcon, setCustomIcon] = useState<CategoryIcon>("Tag");
   const newCategory =
-    !category &&
+    category === null &&
     !categories.some((c) => c.toLowerCase() === selected.toLowerCase());
   return (
     <form
@@ -635,17 +644,23 @@ export function Editor({
           Category
           <select
             aria-label="Category"
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
+            required
+            value={category ?? " "}
+            onChange={(e) =>
+              setChoice(e.target.value.trim() ? e.target.value : null)
+            }
           >
+            <option value="" disabled>
+              Choose a category
+            </option>
             {categories.map((c) => (
               <option key={c}>{c}</option>
             ))}
-            <option value="">+ New category</option>
+            <option value=" ">+ New category</option>
           </select>
         </label>
       </div>
-      {!category && (
+      {category === null && (
         <label>
           New category
           <input

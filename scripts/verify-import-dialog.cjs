@@ -14,9 +14,45 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     await page
       .context()
       .addCookies([{ name: "authjs.session-token", value: token, url: base }]);
+    await page.clock.setFixedTime(new Date("2026-04-15T12:00:00Z"));
     await page.goto(base);
     const button = (name) =>
       page.getByRole("button", { name, exact: typeof name === "string" });
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.locator(".balancesCard").waitFor();
+    const card = await page.locator(".balancesCard").boundingBox();
+    assert.ok(card.y + card.height <= 667);
+    assert.ok(card.y < (await page.locator(".list").boundingBox()).y);
+    await button("Reports").click();
+    await page.getByLabel("Spending category").selectOption({ label: "Gift" });
+    const april = page.locator(".monthBar[data-current=true]");
+    assert.match(await april.innerText(), /140\.00/);
+    assert.equal(await page.locator(".monthBar").count(), 6);
+    assert.equal(await page.locator(".payerBar").count(), 2);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await april.click();
+    assert.equal(await page.getByLabel("Month filter").inputValue(), "2026-04");
+    assert.equal(await page.getByLabel("Category filter").inputValue(), "Gift");
+    await button("Add expense").click();
+    const form = page.getByRole("dialog");
+    const category = form.getByLabel("Category", { exact: true });
+    const title = form.getByPlaceholder("e.g. Sobeys");
+    assert.equal(await category.inputValue(), "");
+    await title.fill("Grocer");
+    await form.getByLabel("Amount (CAD)").fill("10");
+    assert.ok(await form.getByRole("button", { name: "Add expense" }).isDisabled());
+    await title.fill(" groceries ");
+    assert.equal(await category.inputValue(), "Gift");
+    await title.fill("Unknown");
+    assert.equal(await category.inputValue(), "");
+    await title.fill("Groc");
+    await title.press("Enter");
+    assert.equal(await category.inputValue(), "Gift");
+    await category.selectOption({ label: "+ New category" });
+    await form.getByLabel("New category", { exact: true }).fill("Books");
+    await button("Close").click();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    console.log("Mobile balance priority, reports and category selection passed");
     await button("Household").click();
     await button("Choose icon for Gift").click();
     const savedIcon = page.waitForResponse((response) =>
