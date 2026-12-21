@@ -1,12 +1,14 @@
 name: Hearth
 on:
   pull_request:
-  push:
     branches: [main]
+  push:
+    branches: [main, hearth-vercel]
 permissions:
   contents: read
 jobs:
   verify:
+    if: github.event_name == 'push' || github.head_ref != 'hearth-vercel' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
