@@ -371,6 +371,25 @@ async function run() {
     await invalid({...requestRule,ids:[box.rows.at(-1).id]});
     await invalid({...requestRule,ids:[outgoing.id]});
     assert.equal((await b(url,{revision:0,finance:requestRule},"POST")).status,400);
+    const merchant="Corner Market";
+    const history=Array.from({length:251},(_,i)=>({merchant,date:"2026-04-11",cents:100+i}));
+    await change({account:{id:savings,name:"Savings",mapping},lines:[
+      ...history,{merchant,date:"2026-04-12",cents:-125},
+    ]});
+    await finance({remember:true,transaction:{...salary,merchant,kind:"Expense",cents:50000,allocations:[{category:"Food",cents:50000}]}});
+    const allRules=async before=>(await a(url,{revision:box.revision,finance:{applyRule:null,before}},"POST")).json();
+    const firstPage=await allRules();
+    assert.equal(firstPage.matches.length,250);
+    assert.ok(Number.isInteger(firstPage.before));
+    const lastPage=await allRules(firstPage.before);
+    assert.equal(lastPage.more,false);
+    const ids=[...firstPage.matches,...lastPage.matches].filter(r=>r.merchant===merchant).map(r=>r.id);
+    assert.equal(new Set(ids).size,251);
+    const opposite=box.rows.find(r=>r.merchant===merchant && r.cents<0);
+    await invalid({applyRule:null,ids:[...ids,opposite.id]});
+    await finance({applyRule:null,ids});
+    assert.equal(box.rows.filter(r=>r.merchant===merchant && !r.manual && r.allocations?.[0]?.category==="Food").length,251);
+    console.log("All-rules pagination, direction checks and atomic confirmation passed");
     console.log("Finance allocations, partial splits, privacy, rules and transfers passed");
     console.log(
       "Statement privacy, overlap detection, atomic approvals, exclusions, links and refunds passed",

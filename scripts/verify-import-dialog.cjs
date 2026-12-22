@@ -335,9 +335,18 @@ module.exports = async function verifyDialog(base, token, otherToken) {
       date:"2026-"+m+"-03",merchant:"ACME PAY "+(4321+i),cents:-100000-i,
     }));
     const imported=await page.request.post(api,{headers:{origin:base},data:{
-      revision:snapshot.revision,account:mappedAccount,lines:deposits,
+      revision:snapshot.revision,account:mappedAccount,lines:[...deposits,
+        {date:"2026-04-06",merchant:"Village Cafe",cents:500},
+        {date:"2026-04-07",merchant:"Village Cafe",cents:700}],
     }});
     assert.equal(imported.status(),200);
+    const cafe=await page.request.post(api,{headers:{origin:base},data:{
+      revision:(await imported.json()).revision,finance:{remember:true,transaction:{
+        account:mappedAccount.id,date:"2026-04-08",merchant:"Village Cafe",kind:"Expense",
+        cents:800,allocations:[{category:"Dining",cents:800}],
+      }},
+    }});
+    assert.equal(cafe.status(),200);
     await page.setViewportSize({width:320,height:640});
     await page.reload();
     await button("Transactions").click();
@@ -355,13 +364,20 @@ module.exports = async function verifyDialog(base, token, otherToken) {
     assert.equal((await pay("2026-03")).kind,"Income");
     assert.equal((await pay("2026-02")).kind,undefined);
     await button("Rules").click();
-    await button("Review past imports").click();
-    await button("Apply to 1 transaction").click();
+    await button("Apply all rules").click();
+    await button("Apply to 3 transactions").waitFor();
+    assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await dialog.getByRole("checkbox",{name:/Village Cafe.*04-07.*Dining/}).uncheck();
+    await dialog.getByRole("checkbox",{name:/ACME PAY 4321.*Employment/}).waitFor();
+    await button("Apply to 2 transactions").click();
     await dialog.waitFor({state:"hidden"});
     const february=await pay("2026-02");
     assert.deepEqual(february.allocations,[{category:"Employment",cents:100000}]);
     assert.equal(february.state,"excluded");
-    await button("Review past imports").click();
+    const cafes=(await (await page.request.get(api)).json()).rows.filter(r=>r.merchant==="Village Cafe");
+    assert.deepEqual(cafes.find(r=>r.cents===500).allocations,[{category:"Dining",cents:500}]);
+    assert.equal(cafes.find(r=>r.cents===700).allocations?.length??0,0);
+    await page.locator(".ruleRow").filter({hasText:/acme/i}).getByRole("button",{name:"Review past imports"}).click();
     await page.getByText(/No uncategorized imports/).waitFor();
     console.log("Three-month payroll preview, selective application and saved rule reuse passed");
     await page.reload();

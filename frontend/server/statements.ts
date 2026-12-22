@@ -18,6 +18,7 @@ import {
   accountTypes,
   visibility,
   type FinanceChange,
+  type FinanceRule,
   type Row,
   day,
   privateLabel,
@@ -338,17 +339,25 @@ export async function statements(subject: string, request: Request) {
           );
           if ("finance" in cmd && "applyRule" in cmd.finance) {
             const input = cmd.finance;
-            const rule = box.financeRules?.find(
+            const rules = (box.financeRules ?? []).filter(
               (r) =>
-                r.match === input.applyRule && r.incoming === input.incoming,
+                input.applyRule === null ||
+                (r.match === input.applyRule && r.incoming === input.incoming),
             );
-            check(rule, "Saved rule not found. Reload and try again.");
+            check(rules.length, "Saved rule not found. Reload and try again.");
+            const lookup = new Map(
+              rules.map((r) => [r.incoming + ":" + r.match, r]),
+            );
+            const groups = new Map<FinanceRule, string[]>();
             const ids = input.ids;
+            check(
+              input.before === undefined ||
+                (!ids && Number.isSafeInteger(input.before)),
+            );
             if (ids !== undefined) {
               check(
                 Array.isArray(ids) &&
                   ids.length > 0 &&
-                  ids.length <= ruleBatchSize &&
                   ids.every((id) => typeof id === "string") &&
                   new Set(ids).size === ids.length,
                 "Choose transactions from the preview.",
@@ -366,17 +375,21 @@ export async function statements(subject: string, request: Request) {
                   counterpart: { $exists: false },
                   state: { $in: ["pending", "excluded"] },
                   "allocations.0": { $exists: false },
-                  cents: rule.incoming ? { $lt: 0 } : { $gt: 0 },
                   $or: [
                     { kind: { $exists: false } },
-                    { kind: rule.incoming ? "Credit" : "Expense" },
+                    { cents: { $lt: 0 }, kind: "Credit" },
+                    { cents: { $gt: 0 }, kind: "Expense" },
                   ],
+                  ...(input.before !== undefined
+                    ? { ordinal: { $lt: input.before } }
+                    : {}),
                   ...(ids ? { id: { $in: ids } } : {}),
                 },
                 {
                   session,
                   projection: {
                     _id: 0,
+                    ordinal: 1,
                     id: 1,
                     date: 1,
                     merchant: 1,
@@ -385,35 +398,59 @@ export async function statements(subject: string, request: Request) {
                   },
                 },
               )
-              .sort({ date: -1 });
+              .sort({ ordinal: -1 });
             const matches: RulePreview["matches"] = [];
+            let beforeOrdinal: number | undefined;
             for await (const row of candidates) {
-              if (merchantKey(row.merchant) !== rule.match) continue;
-              if (matches.length === ruleBatchSize)
-                return { matches, more: true };
-              matches.push(row);
+              const rule = lookup.get(
+                (row.cents < 0) + ":" + merchantKey(row.merchant),
+              );
+              if (!rule) continue;
+              if (!ids && matches.length === ruleBatchSize)
+                return { matches, more: true, before: beforeOrdinal };
+              beforeOrdinal = row.ordinal;
+              matches.push({
+                id: row.id,
+                account: row.account,
+                merchant: row.merchant,
+                date: row.date,
+                cents: row.cents,
+                kind: rule.kind,
+                category: rule.category,
+              });
+              if (ids) {
+                const group = groups.get(rule) ?? [];
+                group.push(row.id);
+                groups.set(rule, group);
+              }
             }
             if (!ids) return { matches, more: false };
             check(
               matches.length === ids.length,
               "Some transactions no longer match. Review the rule again.",
             );
-            const result = await rows.updateMany(
-              { owner, id: { $in: ids } },
-              [
-                {
-                  $set: {
-                    kind: rule.kind,
-                    allocations: [
-                      {
-                        category: { $literal: rule.category },
-                        cents: { $abs: "$cents" },
+            const result = await rows.bulkWrite(
+              Array.from(groups, ([rule, group]) => ({
+                updateMany: {
+                  filter: { owner, id: { $in: group } },
+                  update: [
+                    {
+                      $set: {
+                        kind: rule.kind,
+                        allocations: [
+                          {
+                            category: { $literal: rule.category },
+                            cents: { $abs: "$cents" },
+                          },
+                        ],
+                        ...(rule.kind === "Income"
+                          ? { state: "excluded" }
+                          : {}),
                       },
-                    ],
-                    ...(rule.kind === "Income" ? { state: "excluded" } : {}),
-                  },
+                    },
+                  ],
                 },
-              ],
+              })),
               { session },
             );
             check(

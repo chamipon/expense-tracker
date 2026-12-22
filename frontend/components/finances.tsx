@@ -66,11 +66,16 @@ export function Finances(props: Input) {
   const [failed, fail] = useState(false);
   const [limit, show] = useState(50);
   const [preview, setPreview] = useState<
-    RulePreview & { rule: FinanceRule; revision: number }
+    Pick<RulePreview, "matches"> & {
+      rule: FinanceRule | null;
+      revision: number;
+    }
   >();
   const [selected, setSelected] = useState<string[]>([]);
+  const chosen = new Set(selected);
+  const [visibleMatches, showMatches] = useState(50);
   async function reviewPast(
-    rule: FinanceRule,
+    rule: FinanceRule | null,
     revision: number,
     justSaved = false,
   ) {
@@ -81,26 +86,40 @@ export function Finances(props: Input) {
         : "Checking past imports…",
     );
     try {
-      const result = await apiRequest<RulePreview>(
-        "/statements?month=" + month,
-        {
-          method: "POST",
-          json: {
-            revision,
-            finance: { applyRule: rule.match, incoming: rule.incoming },
+      const matches: RulePreview["matches"] = [];
+      let before: number | undefined;
+      do {
+        const result: RulePreview = await apiRequest<RulePreview>(
+          "/statements?month=" + month,
+          {
+            method: "POST",
+            json: {
+              revision,
+              finance: {
+                applyRule: rule?.match ?? null,
+                incoming: rule?.incoming,
+                before,
+              },
+            },
           },
-        },
-      );
-      if (!result.matches.length) {
+        );
+        matches.push(...result.matches);
+        before = result.before;
+      } while (before !== undefined);
+      if (!matches.length) {
         tell(
           (justSaved ? "Rule saved. " : "") +
-            "No uncategorized imports match this rule.",
+            (rule
+              ? "No uncategorized imports match this rule."
+              : "No uncategorized imports match your saved rules."),
         );
         return;
       }
       tell(justSaved ? "Rule saved for future imports." : "");
-      setPreview({ ...result, rule, revision });
-      setSelected(result.matches.map((r) => r.id));
+      matches.sort((a, b) => b.date.localeCompare(a.date));
+      setPreview({ matches, rule, revision });
+      showMatches(50);
+      setSelected(matches.map((r) => r.id));
       open("past");
     } catch (e) {
       tell(
@@ -193,10 +212,7 @@ export function Finances(props: Input) {
           tell(
             "Updated " +
               f.ids.length +
-              (f.ids.length === 1 ? " transaction." : " transactions.") +
-              (preview?.more
-                ? " Review past imports again for more matches."
-                : ""),
+              (f.ids.length === 1 ? " transaction." : " transactions."),
           );
           setPreview(undefined);
           setSelected([]);
@@ -611,12 +627,19 @@ export function Finances(props: Input) {
       )}
       {page === 2 && (
         <section>
-          <header>
+          <header className="ruleRow">
             <h2>Merchant rules</h2>
+            <button
+              className="primary"
+              disabled={busy || !box.financeRules?.length}
+              onClick={() => reviewPast(null, box.revision)}
+            >
+              Apply all rules
+            </button>
           </header>
           <p>
-            Rules classify future imports. Review past imports to apply a rule
-            to uncategorized transactions across all months and your own
+            Rules classify future imports automatically. Preview one or all
+            rules on uncategorized transactions across all months and your
             accounts.
           </p>
           {box.financeRules?.map((r) => (
@@ -651,36 +674,44 @@ export function Finances(props: Input) {
       {modal === "past" && preview && (
         <Modal title="Review past imports" close={close}>
           <div className="pastImports stack">
-            <p>
-              Apply{" "}
-              <b>
-                {preview.rule.kind} · {preview.rule.category}
-              </b>{" "}
-              to selected {preview.rule.incoming ? "credits" : "purchases"}{" "}
-              matching “{preview.rule.match}” across your accounts.
-            </p>
-            {preview.rule.kind === "Income" && (
-              <small>
-                These payments will count as income and leave the shared expense
-                inbox.
-              </small>
+            {preview.rule ? (
+              <p>
+                Apply{" "}
+                <b>
+                  {preview.rule.kind} · {preview.rule.category}
+                </b>{" "}
+                to selected {preview.rule.incoming ? "credits" : "purchases"}{" "}
+                matching “{preview.rule.match}” across your accounts.
+              </p>
+            ) : (
+              <p>
+                Your rules match{" "}
+                <b>
+                  {preview.matches.length}{" "}
+                  {preview.matches.length === 1
+                    ? "transaction"
+                    : "transactions"}
+                </b>{" "}
+                across all months. Uncheck any you want to skip.
+              </p>
             )}
-            {preview.more && (
+            {preview.matches.some((r) => r.kind === "Income") && (
               <small>
-                Showing the latest {preview.matches.length} matches. You can
-                review more after applying this batch.
+                Payments marked as income will leave the shared expense inbox.
               </small>
             )}
             <div className="line">
               <b>
-                {selected.length} selected ·{" "}
-                {money(
-                  preview.matches.reduce(
-                    (sum, r) =>
-                      sum + (selected.includes(r.id) ? Math.abs(r.cents) : 0),
-                    0,
-                  ),
-                )}
+                {selected.length} selected
+                {preview.rule &&
+                  " · " +
+                    money(
+                      preview.matches.reduce(
+                        (sum, r) =>
+                          sum + (chosen.has(r.id) ? Math.abs(r.cents) : 0),
+                        0,
+                      ),
+                    )}
               </b>
               <button
                 className="link"
@@ -699,12 +730,12 @@ export function Finances(props: Input) {
               </button>
             </div>
             <div className="pastRows">
-              {preview.matches.map((r) => (
+              {preview.matches.slice(0, visibleMatches).map((r) => (
                 <label className="checkLine" key={r.id}>
                   <input
                     type="checkbox"
                     disabled={busy}
-                    checked={selected.includes(r.id)}
+                    checked={chosen.has(r.id)}
                     onChange={(e) =>
                       setSelected(
                         e.target.checked
@@ -719,10 +750,24 @@ export function Finances(props: Input) {
                       {r.date} ·{" "}
                       {box.accounts.find((a) => a.id === r.account)?.name}
                     </small>
+                    {!preview.rule && (
+                      <small>
+                        {r.kind} · {r.category}
+                      </small>
+                    )}
                   </span>
                   <b>{money(Math.abs(r.cents))}</b>
                 </label>
               ))}
+              {visibleMatches < preview.matches.length && (
+                <button
+                  className="link"
+                  onClick={() => showMatches(visibleMatches + 50)}
+                >
+                  Show more ({preview.matches.length - visibleMatches}{" "}
+                  remaining)
+                </button>
+              )}
             </div>
             {preview.revision !== box.revision && (
               <p role="alert">
@@ -741,8 +786,8 @@ export function Finances(props: Input) {
                 }
                 onClick={() =>
                   save({
-                    applyRule: preview.rule.match,
-                    incoming: preview.rule.incoming,
+                    applyRule: preview.rule?.match ?? null,
+                    incoming: preview.rule?.incoming,
                     ids: selected,
                   })
                 }
